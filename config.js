@@ -11,7 +11,7 @@ window.GK_CONFIG = {
   },
   // The program owner's sign-in email. This account approves verification, deletes sessions and edits program diagrams.
   // Use the same address in firestore.rules and storage.rules.
-  ownerEmail: "you@example.com",
+  ownerEmail: "robaum6@gmail.com",
   // Address of the AI drafting function. Leave as is when hosting on Netlify.
   aiEndpoint: "/api/draft"
 };
