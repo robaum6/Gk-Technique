@@ -3,7 +3,7 @@
    file uploads and AI drafting. This file provides the same interface on top of Firebase (sign-in, Firestore, Storage)
    and the site's own AI function, so the rest of the app runs unchanged. */
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
-import {getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signInWithRedirect, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, updateProfile, signOut} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+import {getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, sendEmailVerification, reload as reloadUser, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, updateProfile, signOut} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import {getFirestore, doc as fdoc, collection as fcol, setDoc, deleteDoc, getDoc, onSnapshot as fsnap} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 import {getStorage, ref as sref, uploadBytes, getDownloadURL} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js';
 
@@ -126,12 +126,14 @@ window.GKAuth = {
   ready: authReady,
   get user() { return current; },
   get isOwner() { return isOwnerNow(); },
-  // Try a pop-up first; if the browser blocks it (common on phones and in embedded previews), switch to a full-page redirect.
-  google: async () => {
-    const pr = new GoogleAuthProvider();
-    try { return await signInWithPopup(auth, pr); }
-    catch (e) { if (/popup-blocked|operation-not-supported|cancelled-popup-request/.test((e && e.code) || '')) return signInWithRedirect(auth, pr); throw e; }
-  },
+  // Google sign-in opens in a small pop-up window. (A full-page redirect is unreliable in Chrome and Safari when the
+  // sign-in page lives on firebaseapp.com, so the site asks the visitor to allow the pop-up instead.)
+  google: () => { const pr = new GoogleAuthProvider(); pr.setCustomParameters({prompt: 'select_account'}); return signInWithPopup(auth, pr); },
+  // Email-and-password accounts start unconfirmed. Confirming the email is needed for the owner account.
+  get emailVerified() { return !!(current && current.emailVerified); },
+  get provider() { return current && current.providerData && current.providerData[0] ? current.providerData[0].providerId : ''; },
+  sendVerify: () => sendEmailVerification(current),
+  refresh: async () => { if (!current) return false; await reloadUser(current); await current.getIdToken(true); return current.emailVerified; },
   email: (e, p) => signInWithEmailAndPassword(auth, e, p),
   signUp: async (name, e, p) => { holdReload = true; try { const c = await createUserWithEmailAndPassword(auth, e, p); if (name) { await updateProfile(c.user, {displayName: name}); try { await setDoc(fdoc(fs, 'users/' + c.user.uid), {name: name.slice(0, 80), at: Date.now()}, {merge: true}); } catch (x) {} } location.reload(); return c; } catch (err) { holdReload = false; throw err; } },
   reset: e => sendPasswordResetEmail(auth, e),
