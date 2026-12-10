@@ -5,3 +5,4 @@ Goalkeeper training sessions for groups and 1-on-1s, with drill diagrams, a tact
 To put it online, follow **SETUP.md**.
 
 Files you will edit: `config.js` (Firebase settings and owner email), `firestore.rules` (owner email). Program sessions live in `data/`.
+ 
