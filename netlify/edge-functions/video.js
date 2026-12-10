@@ -24,10 +24,17 @@ function youtubeId(raw) {
 
 const PROMPT = note => `You are an experienced goalkeeper coach. Watch this video closely and write detailed notes that another coach could use to set up and run the same goalkeeper training, without seeing the video.
 
+POSITIONS: give every position as (x, y) in yards on this grid, imagining the drill drawn from above with the goal at the top:
+- y = distance out from the goal line (y=0 is the goal line, the penalty spot is y=12, the edge of the 18-yard box is y=18).
+- x = distance sideways from the centre of the goal, as seen by a player on the field looking at the goal: negative = to their left, positive = to their right. Full-goal posts are at x=-4 and x=4; the 6-yard box runs x=-10 to 10; the 18-yard box x=-22 to 22.
+- If a mini goal or poles are used instead of the full goal, still put that goal at about (0, 0) unless it is clearly somewhere else.
+Use the pitch markings, goal width and players' heights to estimate. Watch the whole drill before deciding, because the camera may move.
+
 For each separate drill or activity in the video, in the order they appear:
 - Name: a short descriptive name, and the timestamp where it starts.
-- Setup: where the goalkeeper starts, the goal size (full goal, mini goal, poles, cones), and every server or player: where they stand and roughly how many yards away. Name servers S1, S2, S3 and attacking players A1, A2 if there are several. Mention equipment (cones, poles, hurdles, rebounders, balls).
-- Sequence: numbered steps, one action each, in order: who plays the ball, how (pass, volley, shot, cross, throw), where it goes, and exactly what the goalkeeper does (footwork, dive, catch, parry, set position, recovery).
+- Setup: the goal type (full goal, mini goal, poles, cones) and a "Positions:" line listing EVERY person and object with grid coordinates, e.g. "Positions: GK (0, 1); S1 (-8, 12); S2 (8, 12); mannequin (0, 7); cone (-3, 4)". Only include servers or attackers who actually play the ball in this drill. Name servers S1, S2, S3 and attacking players A1, A2 in the order they first play the ball.
+- Sequence: numbered steps in order. Each step is ONE ball action and what the goalkeeper does in response, e.g. "S1 drives a low shot at the bottom left corner from (-8, 12); GK sets and makes a low diving save". Say where each ball goes from and to.
+- Only describe what actually happens in the video. If you are not sure about something (who serves, how many reps), say "unclear" rather than guessing.
 - Reps and rotation, and how it gets harder if the video shows progressions.
 - Coaching points: anything the coach in the video says, plus technique you can clearly see (hand shape, body position, footwork pattern).
 - Scoring, if it is a game.
@@ -72,12 +79,13 @@ export default async (request) => {
       send(': started\n\n');
       try {
         let last = '', status = 0;
+        let meta = true;
         for (let k = start; k < models.length; k++) {
           const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(models[k])}:streamGenerateContent?alt=sse`, {
             method: 'POST',
             headers: {'content-type': 'application/json', 'x-goog-api-key': key},
             body: JSON.stringify({
-              contents: [{parts: [{file_data: {file_uri: 'https://www.youtube.com/watch?v=' + id}}, {text: PROMPT(note)}]}],
+              contents: [{parts: [{file_data: {file_uri: 'https://www.youtube.com/watch?v=' + id}, ...(meta ? {video_metadata: {fps: 2}} : {})}, {text: PROMPT(note)}]}],
               generationConfig: {temperature: 0.3, maxOutputTokens: 6000}
             })
           });
@@ -88,6 +96,8 @@ export default async (request) => {
           }
           let m = ''; try { m = (await r.json()).error.message || ''; } catch (e) {}
           last = m; status = r.status;
+          // Some models refuse a custom frame rate: ask the same model again without it.
+          if (r.status === 400 && meta && /fps|video_metadata|videoMetadata/i.test(m)) { meta = false; k--; continue; }
           if (r.status === 400 && /private|unlisted|not available|could not|unsupported/i.test(m)) return fail('The AI could not open that video. It only works with public YouTube videos.');
           if (r.status === 401 || r.status === 403) return fail('The Gemini key on Netlify was refused: ' + m);
           // 404: that model is not available on this key; 429/500/503: busy. Either way try the next model.
