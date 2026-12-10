@@ -127,13 +127,25 @@ function landing() {
    <p>Build a session right here: the warm-up, technical progressions with diagrams, and the in-goal block. Drafts save automatically and only you can see them until you publish.</p>
    <section class="upcard"><h2>Start something new</h2>
     <div class="row"><a class="btn pri" href="#design-new">Blank session</a></div>
-    <div class="row"><label class="sr" for="dzcopy">Copy an existing session</label><select id="dzcopy"><option value="">Copy an existing session and adapt it…</option>${G.topics.map(t => { const ss = all.filter(x => x.topic === t.id); return ss.length ? `<optgroup label="${esc(t.name)}">${ss.map(x => `<option value="${esc(x.id)}">${esc(x.title)} (${esc(G.levels[x.level].name)})</option>`).join('')}</optgroup>` : ''; }).join('')}</select><button class="btn" id="dzcopygo">Copy</button></div>
+    <div class="cpsearch"><label for="dzq"><b>Copy an existing session and adapt it</b></label>
+     <input id="dzq" type="search" placeholder="Search by title, topic, level, drill or coach" autocomplete="off" aria-controls="dzres">
+     <ul class="dzlist cpres" id="dzres" aria-live="polite"></ul></div>
    </section>
    <section class="upcard"><h2>My drafts</h2>${D.drafts.length ? `<ul class="dzlist">${D.drafts.map(d => `<li><a href="#design-d-${esc(d.id)}"><b>${esc(d.title || 'Untitled draft')}</b><span>${d.pub ? 'Unsaved edits to a published session · ' : ''}${d.at ? new Date(d.at).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'}) : ''}</span></a><button class="btn ghost danger" data-deld="${esc(d.id)}">Delete</button></li>`).join('')}</ul>` : '<p class="small">No drafts yet.</p>'}</section>
    <div id="dzver"></div>
    <section class="upcard"><h2>My sessions <a class="small" href="#library">Open my library</a></h2>${mine.length ? `<ul class="dzlist">${mine.map(s => `<li><a href="#${esc(s.id)}"><b>${esc(s.title)}</b><span>${s.up.priv ? '<em class="vtag priv">Private</em>' : '<em class="vtag">Public</em>'}${esc(A.topic(s.topic).name)} · ${esc(G.levels[s.level].name)}</span></a><a class="btn" href="#design-up-${esc(s.up.sid)}">Edit</a></li>`).join('')}</ul>` : '<p class="small">Nothing saved yet.</p>'}</section>
   </div>`;
-  $('#dzcopygo').onclick = () => { const v = $('#dzcopy').value; if (v) location.hash = 'design-copy-' + v; };
+  const pool = all.concat((G.mine || []).filter(x => !all.includes(x)));
+  const hay = x => [x.title, A.topic(x.topic).name, G.levels[x.level] && G.levels[x.level].name, x.fmt === 'one' ? '1-on-1 one' : 'group', x.author, x.moment, x.objective, (x.subs || []).join(' '), x.tech.progs.map(b => b.name).join(' '), x.game && x.game.name].join(' ').toLowerCase();
+  const showRes = () => {
+    const q = ($('#dzq').value || '').trim().toLowerCase(), words = q.split(/\s+/).filter(Boolean);
+    let hits = words.length ? pool.filter(x => { const h = hay(x); return words.every(w => h.includes(w)); }) : pool;
+    if (words.length) hits = hits.slice().sort((a, b) => (b.title.toLowerCase().includes(q) ? 1 : 0) - (a.title.toLowerCase().includes(q) ? 1 : 0));
+    const max = words.length ? 20 : 6, shown = hits.slice(0, max);
+    $('#dzres').innerHTML = (shown.length ? shown.map(x => `<li><a href="#${esc(x.id)}"><b>${esc(x.title)}</b><span>${x.up && x.up.priv ? '<em class="vtag priv">Private</em>' : ''}${esc(A.topic(x.topic).name)} · ${esc(G.levels[x.level].name)} · ${x.fmt === 'one' ? '1-on-1' : 'Group'}${x.author ? ' · ' + esc(x.author) : ''}</span></a><a class="btn" href="#design-copy-${esc(x.id)}">Copy</a></li>`).join('') : `<li class="small cpnone">No sessions match "${esc(q)}".</li>`)
+      + (hits.length > max ? `<li class="small cpnone">${words.length ? 'Showing ' + max + ' of ' + hits.length + '. Add another word to narrow it down.' : pool.length + ' sessions in all. Type to search.'}</li>` : '');
+  };
+  $('#dzq').oninput = showRes; showRes();
   if (st.vCard) st.vCard($('#dzver'));
   document.querySelectorAll('[data-deld]').forEach(b => b.onclick = async () => {
     if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Tap again to delete'; return; }

@@ -232,7 +232,8 @@ function savePDF(s) {
   document.documentElement.classList.add('printing');
   const done = () => { document.title = t0; document.documentElement.classList.remove('printing'); removeEventListener('afterprint', done); };
   addEventListener('afterprint', done);
-  setTimeout(() => { window.print(); setTimeout(() => { if (!matchMedia('print').matches) done(); }, 1500); }, 50);
+  try { window.print(); } catch (e) {}
+  setTimeout(() => { if (!matchMedia('print').matches) done(); }, 1500);
 }
 function bindSheet(s) {
   const dn = $('#dn'); if (dn) dn.onchange = e => { e.target.checked ? done.add(s.id) : done.delete(s.id); saveDone(); };
