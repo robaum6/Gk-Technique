@@ -22,6 +22,8 @@
     if (c.includes('weak-password')) return 'Use a password of at least 6 characters.';
     if (c.includes('invalid-email')) return 'Check the email address.';
     if (c.includes('popup-closed')) return '';
+    if (c.includes('unauthorized-domain')) return 'This web address isn\'t allowed to sign in yet. The site owner needs to add it in Firebase under Authentication → Settings → Authorized domains.';
+    if (c.includes('api-key-not-valid')) return 'The site\'s Firebase settings (config.js) aren\'t filled in correctly.';
     if (c.includes('too-many-requests')) return 'Too many tries. Wait a minute and try again.';
     return (e && e.message) || 'Something went wrong. Try again.';
   };
