@@ -1,0 +1,45 @@
+rules_version = '2';
+// GK Technique database rules. Replace you@example.com with the program owner's sign-in email (same as config.js).
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isOwner() {
+      return signedIn() && request.auth.token.email == 'you@example.com' && request.auth.token.email_verified == true;
+    }
+    function me(uid) { return signedIn() && request.auth.uid == uid; }
+
+    // Coach display names, shown as "by ..." on sessions.
+    match /users/{uid} {
+      allow read: if true;
+      allow write: if me(uid) && request.resource.data.keys().hasOnly(['name', 'at']) && request.resource.data.name is string && request.resource.data.name.size() <= 80;
+    }
+
+    // The shared session library: anyone can read; each coach writes their own; the owner can remove anything.
+    match /lib/{uid} {
+      allow read: if true;
+      allow write: if me(uid) || (isOwner() && request.method == 'delete');
+      match /s/{sid} {
+        allow read: if true;
+        allow create, update: if me(uid);
+        allow delete: if me(uid) || isOwner();
+      }
+    }
+
+    // Owner-only: diagram edits on program sessions, verified coaches, deleted program sessions.
+    match /ovr/{id} { allow read: if true; allow write: if isOwner(); }
+    match /ver/{uid} { allow read: if true; allow write: if isOwner(); }
+    match /hide/{id} { allow read: if true; allow write: if isOwner(); }
+
+    // Verification requests: a coach sees and writes only their own; the owner sees and answers all.
+    match /req/{uid} {
+      allow read: if me(uid) || isOwner();
+      allow create, update: if (me(uid) && request.resource.data.status == 'pending') || isOwner();
+      allow delete: if me(uid) || isOwner();
+    }
+
+    // Private drafts and tactics boards: only their owner can read or write them.
+    match /data/users/{uid}/{rest=**} {
+      allow read, write: if me(uid);
+    }
+  }
+}

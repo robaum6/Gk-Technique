@@ -1,0 +1,305 @@
+{
+/* Session designer: build a session in the app, keep private drafts, publish to the program. */
+const G = window.GK, A = window.GKapp, esc = A.esc;
+const $ = s => document.querySelector(s);
+const S = () => window.GKStore;
+const TOPICS = G.topics.map(t => t.id);
+const LBL = ['', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', '1', '2', '3', '4', '5'];
+const blk = (name, game) => Object.assign({name, min: '', setup: '', seq: [''], reps: '', cp: [''], dg: 'G'}, game ? {score: ''} : {});
+const savedName = () => { try { return localStorage.getItem('gkCoachName') || ''; } catch (e) { return ''; } };
+const blank = (fmt) => ({author: savedName(), fmt: fmt === 'one' ? 'one' : '', title: '', topic: '', level: '', subs: [], moment: '', objective: '', equip: '', source: '', tech: {min: '', progs: [blk('Activity 1')]}, game: null, noGame: '', end: null, warm: null, dist: '', q: [], easier: '', harder: ''});
+let D = {s: null, draftId: null, pub: null, tab: 'build', drafts: [], sub: null, saveT: null, busy: false, arg: null};
+
+/* ---------- helpers ---------- */
+const get = (o, p) => p.split('.').reduce((a, k) => a == null ? a : a[k], o);
+function set(o, p, v) { const ks = p.split('.'), last = ks.pop(); const t = ks.reduce((a, k) => a[k], o); t[last] = v; }
+const splitStep = s => { const m = /^([A-H]|\d)\s*[—–-]\s*(.*)$/.exec(s || ''); return m ? [m[1], m[2]] : ['', s || '']; };
+function fromStore(raw) {
+  const c = S().clean(raw);
+  if (!raw || !TOPICS.includes(raw.topic)) c.topic = '';
+  if (!raw || !/^[BAE]$/.test(raw.level || '')) c.level = '';
+  if (!raw || !raw.title) c.title = '';
+  for (const b of c.tech.progs.concat(c.game ? [c.game] : [], c.end ? [c.end] : [])) { if (!b.seq.length) b.seq = ['']; if (!b.cp.length) b.cp = ['']; if (!b.dg) b.dg = 'G'; }
+  return c;
+}
+function msg(h, p, extra = '') { return `<div class="wrap page up dz"><h1>${h}</h1><p>${p}</p>${extra}</div>`; }
+const TAGS = ['Set position', 'Ready position', 'Footwork', 'Shuffle', 'Cross-step', 'Drop step', 'Recovery', 'Recovery run', 'Handling', 'Basket catch', 'W catch', 'Contour catch', 'Scoop', 'High catch', 'Low catch', 'Catch vs parry', 'Parry', 'Parry wide', 'Tip over', 'Tip around the post', 'Punch', 'One-fist punch', 'Two-fist punch', 'Positioning', 'Angle play', 'Ball line', 'Near post', 'Far post', 'Starting position', 'Shot stopping', 'Reaction saves', 'Second saves', 'Rebounds', 'Low dive', 'Mid dive', 'High dive', 'Collapse dive', 'Power dive', 'Set-step-dive', 'Landing', 'Getting up', 'Diving', 'Footwork into dive', '1v1', 'Block save', 'Spread', 'Smother', 'Approach', 'Delay', 'Close down', 'Through balls', 'Breakaways', 'Defending the space', 'Sweeper keeper', 'Starting depth', 'Crosses', 'Crossing', 'Claim', 'Take-off', 'Traffic', 'Cutbacks', 'Intercept', 'Deflections', 'Decision making', 'Communication', 'Organisation', 'Commanding the box', 'Set pieces', 'Corners', 'Distribution', 'Roll out', 'Overarm throw', 'Javelin throw', 'Goal kick', 'Drop kick', 'Half volley', 'Punt', 'Passing', 'Back pass', 'First touch', 'Playing out from the back', 'Counter-attack', 'Speed of play', 'Agility', 'Reaction speed', 'Bubble shots', 'Volleys', 'Penalties', 'Concentration', 'Game situations', 'Live play'];
+function tagSug() {
+  const box = $('#dztagsug'), inp = $('#dztags'); if (!box || !inp || !D.s) return;
+  const parts = inp.value.split(','), frag = parts[parts.length - 1].trim().toLowerCase();
+  if (!frag) { box.innerHTML = ''; return; }
+  const t = G.topics.find(x => x.id === D.s.topic);
+  const topicWords = t ? t.subs.toLowerCase() + ' ' + t.name.toLowerCase() : '';
+  const have = new Set(parts.slice(0, -1).map(x => x.trim().toLowerCase()));
+  const score = x => { const l = x.toLowerCase(); return (l.startsWith(frag) ? 0 : l.split(/[\s-]/).some(w => w.startsWith(frag)) ? 1 : 2) - (topicWords.includes(l.split(' ')[0]) ? 0.5 : 0); };
+  const list = TAGS.filter(x => x.toLowerCase().includes(frag) && !have.has(x.toLowerCase()) && x.toLowerCase() !== frag).sort((a, b) => score(a) - score(b) || a.localeCompare(b)).slice(0, 8);
+  box.innerHTML = list.map(x => `<button type="button" class="tagchip">+ ${esc(x)}</button>`).join('');
+  box.querySelectorAll('.tagchip').forEach((b, i) => {
+    b.onpointerdown = e => e.preventDefault();
+    b.onclick = () => {
+      const keep = parts.slice(0, -1).map(x => x.trim()).filter(Boolean);
+      if (keep.length >= 8) return;
+      inp.value = keep.concat(list[i]).join(', ') + ', ';
+      D.s.subs = keep.concat(list[i]).slice(0, 8);
+      tagSug(); scheduleSave(); inp.focus();
+    };
+  });
+}
+function status(t, bad) { const el = $('#dzstatus'); if (el) { el.textContent = t; el.classList.toggle('bad', !!bad); } }
+
+/* ---------- drafts (private to each coach) ---------- */
+function subDrafts() {
+  const st = S(); if (D.sub || !st.db || !st.me) return;
+  D.sub = st.db.collection('data/users/' + st.me).onSnapshot(snap => {
+    D.drafts = snap.docs.map(d => { const v = d.data() || {}; return {id: d.id, title: typeof (v.s && v.s.title) === 'string' ? v.s.title.slice(0, 120) : '', at: +v.at || 0, raw: v.s, pub: v.pub && typeof v.pub.sid === 'string' ? {sid: v.pub.sid, uid: String(v.pub.uid || '')} : null}; }).sort((a, b) => b.at - a.at);
+    if ((location.hash.slice(1) || '') === 'design' && !D.s) landing();
+  }, () => {});
+}
+function scheduleSave() {
+  clearTimeout(D.saveT);
+  status('Unsaved changes…');
+  D.saveT = setTimeout(saveDraft, 1200);
+}
+async function saveDraft() {
+  clearTimeout(D.saveT);
+  const st = S(); if (!st.db || !st.me || !D.s) return;
+  if (!D.draftId) { D.draftId = st.rid(); history.replaceState(null, '', '#design-d-' + D.draftId); }
+  try {
+    await st.db.collection('data/users/' + st.me).doc(D.draftId).set({s: JSON.parse(JSON.stringify(D.s)), at: Date.now(), pub: D.pub ? {sid: D.pub.sid, uid: D.pub.uid} : null});
+    status('Draft saved · only you can see it');
+  } catch (e) { status('Could not save the draft: ' + st.errText(e), true); }
+}
+
+/* ---------- routing ---------- */
+G.views.design = (arg) => {
+  const v = $('#view'), st = S();
+  D.arg = arg;
+  if (!st || !st.ready) { v.innerHTML = msg('Design a session', 'Connecting…'); setTimeout(() => { if (D.arg === arg && location.hash.slice(1).startsWith('design')) G.views.design(arg); }, 400); return; }
+  if (!st.db || !st.me) { v.innerHTML = msg('Design a session', 'Sign in to design sessions, save drafts and publish them for every coach.', '<p><button class="btn pri" onclick="window.GKSignIn && GKSignIn()">Sign in or create an account</button></p>'); return; }
+  subDrafts();
+  if (!arg) {
+    if (G.designPreload) { const p = G.designPreload; G.designPreload = null; const f = fromStore(p); if (!f.author) f.author = savedName(); startEdit(f, null, null); return; }
+    if (D.s && D.saveT) saveDraft();
+    D.s = null; return landing();
+  }
+  if (arg === 'new' || arg === 'new-one' || arg === 'new-group') { startEdit(blank(arg === 'new-one' ? 'one' : arg === 'new-group' ? '' : G.newFmt), null, null); return; }
+  if (arg.startsWith('d-')) {
+    const id = arg.slice(2);
+    if (D.s && D.draftId === id) return editor();
+    const d = D.drafts.find(x => x.id === id);
+    if (!d) { v.innerHTML = msg('Design a session', 'Loading your draft…'); return retry(arg); }
+    return startEdit(fromStore(d.raw), id, d.pub ? Object.assign({}, d.pub, pubInfo(d.pub.sid)) : null);
+  }
+  if (arg.startsWith('up-')) {
+    const sid = arg.slice(3), s = (G.community || []).find(x => x.up.sid === sid);
+    if (!s) { v.innerHTML = msg('Edit a coach session', 'Loading that session… <a href="#group">Back to all sessions</a>'); return retry(arg); }
+    if (s.up.uid !== st.me && !st.isOwner) { v.innerHTML = msg('Edit a coach session', 'Only the coach who added this session, or the program owner, can edit it.'); return; }
+    if (D.s && D.pub && D.pub.sid === sid) return editor();
+    const existing = D.drafts.find(x => x.pub && x.pub.sid === sid);
+    const copy = JSON.parse(JSON.stringify(existing ? existing.raw : s)); ['id', 'up', 'at', 'n'].forEach(k => delete copy[k]);
+    return startEdit(fromStore(copy), existing ? existing.id : null, {sid, uid: s.up.uid, files: s.up.files, at: s.at});
+  }
+  if (arg.startsWith('copy-')) {
+    const src = A.ALL().find(x => x.id === arg.slice(5));
+    if (!src) { v.innerHTML = msg('Design a session', 'Loading…'); return retry(arg); }
+    const copy = JSON.parse(JSON.stringify(src)); ['id', 'up', 'at', 'n', 'concept'].forEach(k => delete copy[k]);
+    const ov = (G.ovr && G.ovr[src.id]) || {};
+    copy.tech.progs.forEach((b, j) => { if (ov['p' + j]) b.dg = ov['p' + j]; });
+    if (copy.game && ov.g) copy.game.dg = ov.g;
+    copy.title = 'Copy of ' + src.title; copy.source = 'Based on "' + src.title + '"'; copy.author = savedName();
+    return startEdit(fromStore(copy), null, null);
+  }
+  landing();
+};
+const pubInfo = sid => { const s = (G.community || []).find(x => x.up.sid === sid); return s ? {files: s.up.files, at: s.at} : {files: [], at: Date.now()}; };
+let tries = 0;
+function retry(arg) { if (++tries > 25) { tries = 0; return; } setTimeout(() => { if (D.arg === arg && location.hash.slice(1) === 'design-' + arg) G.views.design(arg); }, 500); }
+function startEdit(s, draftId, pub) { tries = 0; D.s = s; D.draftId = draftId; D.pub = pub; D.tab = 'build'; editor(); }
+if (/^#design/.test(location.hash)) setTimeout(() => A.route(), 0);
+addEventListener('hashchange', () => { if (D.s && D.saveT && !location.hash.startsWith('#design-d-' + D.draftId)) saveDraft(); });
+
+/* ---------- landing ---------- */
+function landing() {
+  const st = S(), mine = (G.community || []).filter(x => x.up.uid === st.me);
+  const all = A.ALL().filter(x => !x.concept);
+  $('#view').innerHTML = `<div class="wrap page up dz">
+   <h1>Design a session</h1>
+   <p>Build a session right here: the warm-up, technical progressions with diagrams, and the in-goal block. Drafts save automatically and only you can see them until you publish.</p>
+   <section class="upcard"><h2>Start something new</h2>
+    <div class="row"><a class="btn pri" href="#design-new">Blank session</a></div>
+    <div class="row"><label class="sr" for="dzcopy">Copy an existing session</label><select id="dzcopy"><option value="">Copy an existing session and adapt it…</option>${G.topics.map(t => { const ss = all.filter(x => x.topic === t.id); return ss.length ? `<optgroup label="${esc(t.name)}">${ss.map(x => `<option value="${esc(x.id)}">${esc(x.title)} (${esc(G.levels[x.level].name)})</option>`).join('')}</optgroup>` : ''; }).join('')}</select><button class="btn" id="dzcopygo">Copy</button></div>
+   </section>
+   <section class="upcard"><h2>My drafts</h2>${D.drafts.length ? `<ul class="dzlist">${D.drafts.map(d => `<li><a href="#design-d-${esc(d.id)}"><b>${esc(d.title || 'Untitled draft')}</b><span>${d.pub ? 'Unsaved edits to a published session · ' : ''}${d.at ? new Date(d.at).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'}) : ''}</span></a><button class="btn ghost danger" data-deld="${esc(d.id)}">Delete</button></li>`).join('')}</ul>` : '<p class="small">No drafts yet.</p>'}</section>
+   <div id="dzver"></div>
+   <section class="upcard"><h2>My published sessions</h2>${mine.length ? `<ul class="dzlist">${mine.map(s => `<li><a href="#${esc(s.id)}"><b>${esc(s.title)}</b><span>${esc(A.topic(s.topic).name)} · ${esc(G.levels[s.level].name)}</span></a><a class="btn" href="#design-up-${esc(s.up.sid)}">Edit</a></li>`).join('')}</ul>` : '<p class="small">Nothing published yet.</p>'}</section>
+  </div>`;
+  $('#dzcopygo').onclick = () => { const v = $('#dzcopy').value; if (v) location.hash = 'design-copy-' + v; };
+  if (st.vCard) st.vCard($('#dzver'));
+  document.querySelectorAll('[data-deld]').forEach(b => b.onclick = async () => {
+    if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Tap again to delete'; return; }
+    try { await st.db.collection('data/users/' + st.me).doc(b.dataset.deld).delete(); } catch (e) {}
+  });
+}
+
+/* ---------- editor ---------- */
+function blockHTML(b, path, i, isGame, kind) {
+  const isEnd = kind === 'end';
+  const steps = b.seq.map((x, j) => { const [l, t] = splitStep(x); return `<div class="dzstep"><select data-p="${path}.seq.${j}" data-part="l" aria-label="Step label">${LBL.map(v => `<option value="${v}" ${v === l ? 'selected' : ''}>${v || '•'}</option>`).join('')}</select><input data-p="${path}.seq.${j}" data-part="t" value="${esc(t)}" placeholder="What happens in this step" aria-label="Step ${j + 1}"><button class="ib" data-act="upi" data-p="${path}.seq" data-i="${j}" aria-label="Move step up" ${j ? '' : 'disabled'}>↑</button><button class="ib" data-act="deli" data-p="${path}.seq" data-i="${j}" aria-label="Delete step">×</button></div>`; }).join('');
+  const cps = b.cp.map((x, j) => `<div class="dzstep cp1"><input data-p="${path}.cp.${j}" value="${esc(x)}" placeholder="Coaching point" aria-label="Coaching point ${j + 1}"><button class="ib" data-act="deli" data-p="${path}.cp" data-i="${j}" aria-label="Delete coaching point">×</button></div>`).join('');
+  return `<div class="dzblock" id="dzb-${path.replace(/\./g, '-')}">
+   <div class="dzbh"><span class="pn">${isEnd ? 'E' : isGame ? 'G' : 'P' + (i + 1)}</span><input class="dzname" data-p="${path}.name" value="${esc(b.name)}" placeholder="${isEnd ? 'End of session game name' : isGame ? 'In-goal activity name' : 'Progression name'}" aria-label="Name"><input class="dzmin" data-p="${path}.min" value="${esc(b.min)}" placeholder="Time, e.g. 10 min" aria-label="Time">
+    ${isEnd ? '<button class="ib" data-act="noend" aria-label="Remove end of session game">×</button>' : isGame ? '<button class="ib" data-act="nogame" aria-label="Remove in-goal block">×</button>' : `<span class="dzbtns"><button class="ib" data-act="upb" data-i="${i}" aria-label="Move up" ${i ? '' : 'disabled'}>↑</button><button class="ib" data-act="dupb" data-i="${i}" aria-label="Duplicate">⧉</button><button class="ib" data-act="delb" data-i="${i}" aria-label="Delete progression" ${D.s.tech.progs.length > 1 ? '' : 'disabled'}>×</button></span>`}</div>
+   <div class="dzcols"><div>
+    <label>Setup<textarea data-p="${path}.setup" rows="2" placeholder="Organisation: servers, distances, equipment">${esc(b.setup)}</textarea></label>
+    <div class="plab">Steps <span class="small">Use letters to match the arrows in your diagram</span></div>${steps}<button class="btn ghost sm" data-act="addi" data-p="${path}.seq">+ Add step</button>
+    <label>${isGame ? 'Reps / rotation' : 'Reps and progressions'}<input data-p="${path}.reps" value="${esc(b.reps)}" placeholder="e.g. 3 reps each, then flip sides"></label>
+    ${isGame ? `<label>Scoring<input data-p="${path}.score" value="${esc(b.score || '')}" placeholder="How the game is scored"></label>` : ''}
+    <div class="plab">Coaching points</div>${cps}<button class="btn ghost sm" data-act="addi" data-p="${path}.cp">+ Add coaching point</button>
+   </div><div class="dzdg"><div class="dg">${A.diagram(b.dg || 'G', 'dz' + path).svg}</div><button class="btn" data-act="draw" data-p="${path}">${b.dg && b.dg !== 'G' ? 'Edit diagram' : 'Draw diagram'}</button></div></div>
+  </div>`;
+}
+function editor() {
+  const s = D.s, st = S();
+  const pv = D.tab === 'preview';
+  $('#view').innerHTML = `<div class="wrap page up dz">
+   <div class="dzhead"><a href="#design" class="small">← Design a session</a><h1>${D.pub ? 'Edit a coach session' : 'Design a session'}</h1>
+   <div class="tabs" role="tablist"><button role="tab" aria-selected="${!pv}" data-tab="build">Build</button><button role="tab" aria-selected="${pv}" data-tab="preview">Preview</button></div></div>
+   ${pv ? `<div id="dzprev">${A.sheetHTML(Object.assign({}, previewObj(), {id: 'preview', n: ''}), true)}</div>` : `
+
+   ${st.hasClaude ? `<section class="upcard ai"><h2>Help me write it</h2><p class="small">${hasContent() ? 'Tell AI what to change, add or tidy up. It edits the session below.' : 'Describe the session in your own words: drills, servers, distances, sequence. AI fills in the form and draws the diagrams. You can change anything afterwards.'}</p><textarea id="dzai" rows="3" placeholder="${hasContent() ? 'e.g. Add a third progression where S2 plays a live 1v1. Tidy the coaching points.' : 'e.g. Block saves for U12s. GK in a 4-yard mini goal, S1 and S2 6 yards out pass across and shoot. Then a 1v1 from the top of the box. End with a game of GK wars.'}"></textarea><div class="row"><button class="btn" id="dzaigo">${hasContent() ? 'Ask AI to change it' : 'Draft it for me'}</button><span class="status" id="dzaist" role="status"></span></div></section>` : ''}
+   <section class="upcard"><h2>Basics</h2><div class="ugrid">
+    <label class="wide">Coach's name<input data-p="author" value="${esc(s.author || '')}" maxlength="80" placeholder="Your name, shown on the session as Designed by" autocomplete="name"></label>
+    <label class="wide">Title<input data-p="title" value="${esc(s.title)}" maxlength="120" placeholder="e.g. Block saves and recovery"></label>
+    <label>Topic<select data-p="topic"><option value="">Choose a topic</option>${G.topics.map(t => `<option value="${t.id}" ${s.topic === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>
+    <label>Group or 1-on-1<select data-p="fmt"><option value="" ${!s.fmt ? 'selected' : ''}>Choose group or 1-on-1</option><option value="group" ${s.fmt === 'group' ? 'selected' : ''}>Group · 3–6 GKs</option><option value="one" ${s.fmt === 'one' ? 'selected' : ''}>1-on-1 · 1–2 GKs</option></select></label>
+    <label>Level<select data-p="level"><option value="">Choose a level</option>${Object.entries(G.levels).map(([k, l]) => `<option value="${k}" ${s.level === k ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>
+    <div class="wide tagbox"><label for="dztags">Focus tags</label><input id="dztags" data-p="subs" data-kind="tags" value="${esc(s.subs.join(', '))}" placeholder="Start typing, e.g. smo… then tap a suggestion. Separate tags with commas." autocomplete="off"><div class="tagsug" id="dztagsug" aria-label="Suggested focus tags"></div></div>
+    <label class="wide">Objective<textarea data-p="objective" rows="2" maxlength="500" placeholder="One sentence: what the GKs will get better at">${esc(s.objective)}</textarea></label>
+    <label class="wide">Equipment<input data-p="equip" value="${esc(s.equip)}" placeholder="Goal, 4 cones, 2 mannequins, balls"></label>
+   </div></section>
+   <section class="upcard"><h2>Warm-up game <span class="small">5–10 min</span></h2><div class="ugrid">
+    <label>Game<select id="dzwarm"><option value="">Coach's choice</option>${G.warmups.map(w => `<option value="${w.id}" ${s.warm && s.warm.id === w.id ? 'selected' : ''}>${esc(w.name)}</option>`).join('')}<option value="custom" ${s.warm && s.warm.id === 'custom' ? 'selected' : ''}>Type my own…</option></select></label>
+    <label id="dzwarmcw" ${s.warm && s.warm.id === 'custom' ? '' : 'hidden'}>Your warm-up game<input id="dzwarmc" value="${esc(s.warm && s.warm.name || '')}" maxlength="80" placeholder="e.g. Keeper tennis"></label>
+    <label>Today's twist (optional)<input id="dzwarmn" value="${esc(s.warm ? s.warm.note : '')}" placeholder="e.g. Only volleys count" ${s.warm ? '' : 'disabled'}></label>
+   </div></section>
+   <section class="upcard"><h2>Technical <input class="dzmin" data-p="tech.min" value="${esc(s.tech.min)}" placeholder="~20 min" aria-label="Technical time"></h2>
+    ${s.tech.progs.map((b, i) => blockHTML(b, 'tech.progs.' + i, i, false)).join('')}
+    ${s.tech.progs.length < 5 ? '<button class="btn" data-act="addb">+ Add progression</button>' : ''}
+   </section>
+   <section class="upcard"><h2>In goal <span class="small">~20 min</span></h2>
+    ${s.game ? blockHTML(s.game, 'game', 0, true) : '<p class="small">No in-goal block yet.</p><button class="btn" data-act="addgame">+ Add in-goal activity</button>'}
+   </section>
+   <section class="upcard"><h2>End of session game <span class="small">optional</span></h2>
+    ${s.end ? blockHTML(s.end, 'end', 0, true, 'end') : '<p class="small">No end of session game yet.</p><button class="btn" data-act="addend">+ Add end of session game</button>'}
+   </section>
+   <section class="upcard"><h2>Extras <span class="small">optional</span></h2><div class="ugrid">
+    <label class="wide">Distribution link<input data-p="dist" value="${esc(s.dist)}" placeholder="How distribution fits into this session"></label>
+    <label>Make it easier<input data-p="easier" value="${esc(s.easier)}"></label>
+    <label>Make it harder<input data-p="harder" value="${esc(s.harder)}"></label>
+    <label class="wide">Questions to ask the GK (one per line)<textarea data-p="q" data-kind="lines" rows="2">${esc(s.q.join('\n'))}</textarea></label>
+   </div></section>`}
+   <div class="dzbar"><span class="status" id="dzstatus" role="status">${D.draftId ? 'Draft saved · only you can see it' : 'Not saved yet'}</span><span class="dzbarb">${D.draftId ? '<button class="btn ghost danger" id="dzdel">Delete draft</button>' : ''}<button class="btn ghost" id="dzsave">Save draft</button><button class="btn pri" id="dzpub">${D.pub ? 'Save changes' : 'Publish'}</button></span></div>
+  </div>`;
+  bindEditor();
+  if (D.focusAI && $('#dzai')) { D.focusAI = false; $('#dzai').focus(); }
+}
+const hasContent = () => !!(D.s.title || D.s.tech.progs.some(b => b.seq.some(x => x.trim()) || (b.dg && b.dg !== 'G')));
+function previewObj() {
+  const c = JSON.parse(JSON.stringify(D.s));
+  if (!TOPICS.includes(c.topic)) c.topic = 'ss';
+  if (!/^[BAE]$/.test(c.level)) c.level = 'B';
+  c.title = c.title || 'Untitled session';
+  for (const b of c.tech.progs.concat(c.game ? [c.game] : [], c.end ? [c.end] : [])) { b.seq = b.seq.filter(x => x.trim()); b.cp = b.cp.filter(x => x.trim()); }
+  return c;
+}
+function bindEditor() {
+  const v = $('#view');
+  v.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { D.tab = b.dataset.tab; editor(); scrollTo(0, 0); });
+  v.oninput = e => {
+    const el = e.target, p = el.dataset && el.dataset.p; if (!p) return;
+    if (el.dataset.part) { const cur = splitStep(get(D.s, p)); if (el.dataset.part === 'l') cur[0] = el.value; else cur[1] = el.value; set(D.s, p, cur[0] ? cur[0] + ' — ' + cur[1] : cur[1]); }
+    else if (el.dataset.kind === 'tags') set(D.s, p, el.value.split(',').map(x => x.trim()).filter(Boolean).slice(0, 8));
+    else if (el.dataset.kind === 'lines') set(D.s, p, el.value.split('\n').map(x => x.trim()).filter(Boolean).slice(0, 6));
+    else set(D.s, p, el.value);
+    if (p === 'author') { try { localStorage.setItem('gkCoachName', el.value.slice(0, 80)); } catch (x) {} }
+    if (p === 'topic' || p === 'subs') tagSug();
+    scheduleSave();
+  };
+  v.onchange = v.oninput;
+  tagSug();
+  const w = $('#dzwarm'), wn = $('#dzwarmn');
+  if (w) {
+    const wc = $('#dzwarmc'), wcw = $('#dzwarmcw');
+    w.onchange = () => { D.s.warm = w.value ? {id: w.value, note: wn.value, ...(w.value === 'custom' ? {name: wc.value.slice(0, 80)} : {})} : null; wn.disabled = !w.value; wcw.hidden = w.value !== 'custom'; if (w.value === 'custom') wc.focus(); scheduleSave(); };
+    wc.oninput = e => { e.stopPropagation(); if (D.s.warm) D.s.warm.name = wc.value.slice(0, 80); scheduleSave(); };
+    wn.oninput = e => { e.stopPropagation(); if (D.s.warm) D.s.warm.note = wn.value.slice(0, 200); scheduleSave(); };
+  }
+  v.onclick = e => {
+    const b = e.target.closest('[data-act]'); if (!b) return;
+    e.preventDefault();
+    const act = b.dataset.act, p = b.dataset.p, i = +b.dataset.i, progs = D.s.tech.progs;
+    if (act === 'addi') get(D.s, p).push('');
+    else if (act === 'deli') { const a = get(D.s, p); a.splice(i, 1); if (!a.length) a.push(''); }
+    else if (act === 'upi') { const a = get(D.s, p); [a[i - 1], a[i]] = [a[i], a[i - 1]]; }
+    else if (act === 'addb') progs.push(blk('Activity ' + (progs.length + 1)));
+    else if (act === 'delb') progs.splice(i, 1);
+    else if (act === 'upb') [progs[i - 1], progs[i]] = [progs[i], progs[i - 1]];
+    else if (act === 'dupb') progs.splice(i + 1, 0, JSON.parse(JSON.stringify(progs[i])));
+    else if (act === 'addgame') D.s.game = blk('In-goal game', true);
+    else if (act === 'nogame') D.s.game = null;
+    else if (act === 'addend') D.s.end = blk('End of session game', true);
+    else if (act === 'noend') D.s.end = null;
+    else if (act === 'draw') {
+      const bk = get(D.s, p);
+      return window.GKEditor.open(bk.dg || 'G', {title: 'Diagram · ' + (bk.name || 'Activity'), onSave: dg => { bk.dg = S().dgs(dg) || 'G'; scheduleSave(); const y = scrollY; editor(); scrollTo(0, y); }});
+    } else return;
+    scheduleSave();
+    const y = scrollY; editor(); scrollTo(0, y);
+  };
+  $('#dzsave').onclick = () => saveDraft();
+  $('#dzpub').onclick = () => publish();
+  const del = $('#dzdel');
+  if (del) del.onclick = async () => {
+    if (del.dataset.sure !== '1') { del.dataset.sure = '1'; del.textContent = 'Tap again to delete'; return; }
+    clearTimeout(D.saveT);
+    try { await S().db.collection('data/users/' + S().me).doc(D.draftId).delete(); } catch (e) {}
+    D.s = null; D.draftId = null; D.pub = null; location.hash = 'design';
+  };
+  const ai = $('#dzaigo');
+  if (ai) ai.onclick = async () => {
+    const notes = $('#dzai').value.trim();
+    if (!notes) { const s2 = $('#dzaist'); s2.textContent = 'Write your notes first.'; s2.classList.add('bad'); return; }
+    ai.disabled = true; const s2 = $('#dzaist'); s2.classList.remove('bad'); s2.textContent = hasContent() ? 'AI is making the changes…' : 'AI is drafting your session…';
+    try {
+      const keep = {topic: D.s.topic, level: D.s.level, fmt: D.s.fmt};
+      const out = await S().draftFromNotes(notes, hasContent() ? previewObj() : null);
+      D.s = fromStore(out);
+      if (keep.topic) D.s.topic = keep.topic;
+      if (keep.level) D.s.level = keep.level;
+      D.s.fmt = keep.fmt || D.s.fmt || '';
+      scheduleSave(); editor();
+      const s3 = $('#dzaist'); if (s3) s3.textContent = 'Done. Check everything below, especially the diagrams.';
+    } catch (e) { ai.disabled = false; s2.textContent = S().errText(e); s2.classList.add('bad'); }
+  };
+}
+async function publish() {
+  const s = D.s, miss = [];
+  if (!(s.author || '').trim()) miss.push('your name');
+  if (!s.title.trim()) miss.push('a title');
+  if (!TOPICS.includes(s.topic)) miss.push('a topic');
+  if (!/^[BAE]$/.test(s.level)) miss.push('a level');
+  if (s.fmt !== 'one' && s.fmt !== 'group') miss.push('group or 1-on-1');
+  if (!s.tech.progs.some(b => b.seq.some(x => x.trim()))) miss.push('at least one step');
+  if (miss.length) return status('Add ' + miss.join(', ') + ' before publishing.', true);
+  const b = $('#dzpub'); b.disabled = true; status('Publishing…');
+  try {
+    clearTimeout(D.saveT);
+    const out = previewObj();
+    for (const k of out.tech.progs.concat(out.game ? [out.game] : [], out.end ? [out.end] : [])) if (k.dg === 'G') k.dg = '';
+    const sid = await S().publish(out, D.pub);
+    if (D.draftId) { try { await S().db.collection('data/users/' + S().me).doc(D.draftId).delete(); } catch (e) {} }
+    D.s = null; D.draftId = null; D.pub = null;
+    location.hash = 'up-' + sid;
+  } catch (e) { b.disabled = false; status('Could not publish: ' + S().errText(e), true); }
+}
+}

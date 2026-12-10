@@ -1,0 +1,135 @@
+/* GK Technique platform adapter.
+   The app was first built as a Claude page, where window.claude.use(name) supplies a database, the signed-in user,
+   file uploads and AI drafting. This file provides the same interface on top of Firebase (sign-in, Firestore, Storage)
+   and the site's own AI function, so the rest of the app runs unchanged. */
+import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
+import {getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, updateProfile, signOut} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+import {getFirestore, doc as fdoc, collection as fcol, setDoc, deleteDoc, getDoc, onSnapshot as fsnap} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+import {getStorage, ref as sref, uploadBytes, getDownloadURL} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js';
+
+const C = window.GK_CONFIG || {};
+const app = initializeApp(C.firebase);
+const auth = getAuth(app);
+const fs = getFirestore(app);
+const storage = getStorage(app);
+
+let current = null, holdReload = false;
+const authReady = new Promise(res => {
+  let first = true;
+  onAuthStateChanged(auth, async u => {
+    const was = current ? current.uid : null;
+    current = u;
+    if (u) {
+      // Keep a public display name so other coaches see who added a session.
+      try { await setDoc(fdoc(fs, 'users/' + u.uid), {name: (u.displayName || (u.email || '').split('@')[0] || 'Coach').slice(0, 80), at: Date.now()}, {merge: true}); } catch (e) {}
+    }
+    if (first) { first = false; res(); return; }
+    if ((u ? u.uid : null) !== was && !holdReload) location.reload();
+  });
+});
+
+/* ---------- db ---------- */
+const wrapDoc = s => ({id: s.id, exists: s.exists(), data: () => s.data(), metadata: s.metadata});
+const wrapQuery = s => ({docs: s.docs.map(wrapDoc), size: s.size, empty: s.empty, metadata: s.metadata});
+const nice = e => { if (e && e.code === 'permission-denied') { const x = new Error('You don\'t have permission to do that. Make sure you are signed in.'); x.code = 'permission-denied'; return x; } return e; };
+function docRef(path) {
+  const r = fdoc(fs, path);
+  return {
+    id: r.id, path,
+    async set(v) { try { await setDoc(r, JSON.parse(JSON.stringify(v))); } catch (e) { throw nice(e); } },
+    async delete() { try { await deleteDoc(r); } catch (e) { throw nice(e); } },
+    async get() { return wrapDoc(await getDoc(r)); },
+    onSnapshot(cb, err) { return fsnap(r, s => cb(wrapDoc(s)), e => err && err(nice(e))); }
+  };
+}
+function colRef(path) {
+  const r = fcol(fs, path);
+  return {
+    id: r.id, path,
+    doc: id => docRef(path + '/' + id),
+    onSnapshot(cb, err) { return fsnap(r, s => cb(wrapQuery(s)), e => err && err(nice(e))); }
+  };
+}
+const db = {doc: docRef, collection: colRef};
+
+/* ---------- user ---------- */
+const isOwnerNow = () => !!(current && current.email && current.emailVerified !== false && C.ownerEmail && current.email.toLowerCase() === C.ownerEmail.toLowerCase());
+const user = {
+  async id() { return current ? current.uid : null; },
+  async me() { return current ? {id: current.uid, name: current.displayName || ''} : null; },
+  async isOwner() { return isOwnerNow(); },
+  async canEdit() { return isOwnerNow(); },
+  async can(name) { return name === 'data.write' ? !!current : null; },
+  async profiles(ids) {
+    const out = {};
+    await Promise.all((ids || []).map(async id => { try { const s = await getDoc(fdoc(fs, 'users/' + id)); out[id] = {id, name: (s.exists() && s.data().name) || ''}; } catch (e) { out[id] = {id, name: ''}; } }));
+    return out;
+  }
+};
+
+/* ---------- file uploads ---------- */
+const rid = () => Math.random().toString(36).slice(2, 10);
+const assets = {
+  async upload(file) {
+    if (!current) throw new Error('Sign in to upload files.');
+    const id = rid() + rid();
+    const safe = (file.name || 'file').replace(/[^\w.\-]+/g, '_').slice(-60);
+    const r = sref(storage, `uploads/${current.uid}/${id}-${safe}`);
+    await uploadBytes(r, file, {contentType: file.type || 'application/octet-stream'});
+    return {id, url: await getDownloadURL(r), contentType: file.type};
+  }
+};
+
+/* ---------- AI drafting (through the site's own function, which holds the API key) ---------- */
+const toB64 = blob => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(blob); });
+async function sample(prompt, opts = {}) {
+  if (!current) { const e = new Error('Sign in to use AI drafting.'); e.code = 'not_granted'; throw e; }
+  const token = await current.getIdToken();
+  const images = [];
+  for (const b of (opts.images || []).slice(0, 6)) images.push({type: b.type || 'image/jpeg', data: await toB64(b)});
+  const res = await fetch(C.aiEndpoint || '/api/draft', {
+    method: 'POST', signal: opts.signal,
+    headers: {'content-type': 'application/json', authorization: 'Bearer ' + token},
+    body: JSON.stringify({prompt, images, tier: opts.modelTier || 'complex'})
+  });
+  if (res.status === 429) { const e = new Error('Too many requests right now. Wait a minute and try again.'); e.code = 'rate_limited'; throw e; }
+  if (!res.ok || !res.body) { let m = ''; try { m = (await res.json()).error; } catch (e) {} throw new Error(m || 'AI drafting is not available right now.'); }
+  // The function streams Anthropic's server-sent events through unchanged.
+  const reader = res.body.getReader(), dec = new TextDecoder();
+  let buf = '', text = '', stop = null;
+  for (;;) {
+    const {value, done} = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, {stream: true});
+    let i;
+    while ((i = buf.indexOf('\n\n')) >= 0) {
+      const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
+      const line = chunk.split('\n').find(l => l.startsWith('data:'));
+      if (!line) continue;
+      let ev; try { ev = JSON.parse(line.slice(5)); } catch (e) { continue; }
+      if (ev.type === 'content_block_delta' && ev.delta && ev.delta.type === 'text_delta') { text += ev.delta.text; opts.onText && opts.onText({text}); }
+      else if (ev.type === 'message_delta' && ev.delta) stop = ev.delta.stop_reason || stop;
+      else if (ev.type === 'error') throw new Error((ev.error && ev.error.message) || 'AI drafting failed.');
+    }
+  }
+  return {text, truncated: stop === 'max_tokens'};
+}
+sample.limits = async () => ({images: 6});
+
+/* ---------- the window.claude interface the app expects ---------- */
+const spaces = {db, user, assets, sample};
+const api = {use: async name => { await authReady; return spaces[name] || null; }};
+if (window.__gkPlatform) window.__gkPlatform(api); else window.claude = api;
+
+/* ---------- sign-in for the header ---------- */
+window.GKAuth = {
+  ready: authReady,
+  get user() { return current; },
+  get isOwner() { return isOwnerNow(); },
+  google: () => signInWithPopup(auth, new GoogleAuthProvider()),
+  email: (e, p) => signInWithEmailAndPassword(auth, e, p),
+  signUp: async (name, e, p) => { holdReload = true; try { const c = await createUserWithEmailAndPassword(auth, e, p); if (name) { await updateProfile(c.user, {displayName: name}); try { await setDoc(fdoc(fs, 'users/' + c.user.uid), {name: name.slice(0, 80), at: Date.now()}, {merge: true}); } catch (x) {} } location.reload(); return c; } catch (err) { holdReload = false; throw err; } },
+  reset: e => sendPasswordResetEmail(auth, e),
+  signOut: () => signOut(auth)
+};
+authReady.then(() => document.dispatchEvent(new Event('gk-auth')));

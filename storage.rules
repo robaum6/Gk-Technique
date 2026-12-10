@@ -1,0 +1,13 @@
+rules_version = '2';
+// GK Technique file storage rules: coaches upload their own session plans (PDF or images, up to 20 MB); anyone can open them.
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /uploads/{uid}/{file} {
+      allow read: if true;
+      allow create: if request.auth != null && request.auth.uid == uid
+        && request.resource.size < 20 * 1024 * 1024
+        && (request.resource.contentType.matches('image/.*') || request.resource.contentType == 'application/pdf');
+      allow delete: if request.auth != null && request.auth.uid == uid;
+    }
+  }
+}
