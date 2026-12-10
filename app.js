@@ -226,9 +226,18 @@ function session(s) {
   $('#view').innerHTML = sheetHTML(s, false);
   bindSheet(s);
 }
+function savePDF(s) {
+  const t0 = document.title;
+  document.title = ('GK Technique - ' + s.title).replace(/[^\w\s.-]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90);
+  document.documentElement.classList.add('printing');
+  const done = () => { document.title = t0; document.documentElement.classList.remove('printing'); removeEventListener('afterprint', done); };
+  addEventListener('afterprint', done);
+  setTimeout(() => { window.print(); setTimeout(() => { if (!matchMedia('print').matches) done(); }, 1500); }, 50);
+}
 function bindSheet(s) {
   const dn = $('#dn'); if (dn) dn.onchange = e => { e.target.checked ? done.add(s.id) : done.delete(s.id); saveDone(); };
   document.querySelectorAll('[data-go]').forEach(a => a.onclick = e => { e.preventDefault(); document.getElementById(a.dataset.go)?.scrollIntoView({behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth'}); });
+  const pb = $('#pdfbtn'); if (pb) pb.onclick = () => savePDF(s);
   if (s.up && G.hooks && G.hooks.afterSession) G.hooks.afterSession(s);
   if (G.hooks && G.hooks.afterSheet) G.hooks.afterSheet(s);
 }
@@ -244,7 +253,7 @@ function sheetHTML(s, preview) {
   const tmin = s.tech.min || '~20 min', gmin = gm && gm.min || '~20 min';
   const extras = [s.dist && `<div class="cp"><b>Distribution link</b>${esc(s.dist)}</div>`, s.q && `<div class="cp"><b>Questions to ask the GK</b>${list(s.q)}</div>`, s.easier && `<div class="cp ez"><b>Make it easier</b>${esc(s.easier)}</div>`, s.harder && `<div class="cp hd"><b>Make it harder</b>${esc(s.harder)}</div>`].filter(Boolean).join('');
   return `<article class="sheet${preview ? ' preview' : ''}" style="--tc:${t.color}">
-  <div class="sh-head">${preview ? '' : nav}<div class="meta"><span class="pill">${esc(t.name)}</span><span class="pill lv">${esc(lv.name)} · ${esc(lv.who)}</span>${s.moment ? `<span class="pill">${esc(s.moment)}</span>` : ''}${isOne(s) ? '<span class="pill onepill">1-on-1 · 1–2 GKs</span>' : ''}${s.concept ? '<span class="pill cpill">Concept for review</span>' : ''}${s.up && s.up.priv ? '<span class="pill privpill">Private</span>' : ''}${s.up ? (isVer(s) ? '<span class="pill cpill vpill">✓ Verified coach</span>' : '<span class="pill cpill">Coach session</span>') : '<span class="pill cpill vpill">✓ Verified</span>'}</div><h1>${esc(s.title)}</h1><p>${esc(s.objective)}</p></div>
+  <div class="sh-head">${preview ? '' : nav}<div class="meta"><span class="pill">${esc(t.name)}</span><span class="pill lv">${esc(lv.name)} · ${esc(lv.who)}</span>${s.moment ? `<span class="pill">${esc(s.moment)}</span>` : ''}${isOne(s) ? '<span class="pill onepill">1-on-1 · 1–2 GKs</span>' : ''}${s.concept ? '<span class="pill cpill">Concept for review</span>' : ''}${s.up && s.up.priv ? '<span class="pill privpill">Private</span>' : ''}${preview ? '' : '<button class="pdfbtn" id="pdfbtn" type="button"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8M4.5 6.5 8 10l3.5-3.5M3 13h10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Download PDF</button>'}${s.up ? (isVer(s) ? '<span class="pill cpill vpill">✓ Verified coach</span>' : '<span class="pill cpill">Coach session</span>') : '<span class="pill cpill vpill">✓ Verified</span>'}</div><h1>${esc(s.title)}</h1><p>${esc(s.objective)}</p></div>
   <nav class="flow" aria-label="Session plan">
    <a href="#" data-go="wu" style="flex:1.2"><small>5–10 min</small><b>Warm-up game</b><span>${wu ? esc(wu.name) : 'Coach\'s choice'}</span></a>
    <a href="#" data-go="tech" style="flex:3"><small>${esc(tmin)}</small><b>Technical</b><span>${P.length} progression${P.length > 1 ? 's' : ''}</span></a>
@@ -260,7 +269,7 @@ function sheetHTML(s, preview) {
    <section class="block">${extras ? `<div class="grid4">${extras}</div>` : ''}
    ${preview ? '' : `<label class="tick"><input type="checkbox" id="dn" ${done.has(s.id) ? 'checked' : ''}> Mark as coached (saved on this device)</label>`}</section>
   </div>
-  ${preview ? '' : `<div class="foot">${nav}</div>`}</article>`;
+  ${preview ? '' : `<div class="foot">${nav}</div><div class="printfoot">GK Technique · gktechnique.xyz${s.author ? ' · Designed by ' + esc(s.author) : ''}</div>`}</article>`;
 }
 function principles() {
   const P = G.principles;

@@ -37,6 +37,28 @@ html{scroll-padding-top:80px}
 @media(max-width:600px){.vis{grid-template-columns:1fr}.liblist li{flex-wrap:wrap}.liblist li>a:first-child{flex-basis:100%}}
 .up .visopt{flex-direction:row}.up .visopt input[type=radio]{width:18px;min-height:0;height:18px;padding:0;margin:3px 0 0;flex:none}
 .lib .chip{color:var(--ink);border-color:var(--line)}.lib .chip[aria-pressed=true]{background:var(--navy);color:#fff;border-color:var(--navy)}.lib .chip[aria-pressed=true] .small{color:#ffffffb0}
+
+.pdfbtn{order:99;display:inline-flex;align-items:center;gap:6px;margin-left:auto;background:#fff;color:var(--navy);border:0;border-radius:999px;padding:6px 14px;min-height:36px;font:inherit;font-size:14px;font-weight:700;cursor:pointer;box-shadow:0 2px 8px #0003}.pdfbtn:hover{background:#ffb703}
+.sh-head .meta{align-items:center}.printfoot{display:none}
+@media(max-width:600px){.pdfbtn{margin-left:0}}
+@page{size:auto;margin:12mm 11mm}
+@media print{
+:root,html{color-scheme:light!important}
+html,body{background:#fff!important}
+*{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}
+header,nav.views,.acct,.flow,.pnav,.jump,.tick,.foot,footer,.pdfbtn,.dgedit,#upact,#owndel,#upfiles,.upact,.modal,.authm,.acctpop{display:none!important}
+.wrap{max-width:none!important;padding:0!important;margin:0!important}
+.sheet{border:0!important;border-radius:0!important;margin:0!important;max-width:none!important;box-shadow:none!important;background:#fff!important;color:#0e1a2b!important;font-size:11pt}
+.sh-head{border-radius:8px;padding:12px 16px 14px!important}.sh-head h1{font-size:20pt;margin:6px 0 4px}
+.sh-body{padding:0 2px!important}
+.block{padding:12px 0 4px!important;break-inside:auto}.block .bh{break-after:avoid}
+.prog{display:grid!important;grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important;grid-template-areas:'ph dg' 'tx dg'!important;grid-template-rows:auto 1fr!important;column-gap:16px!important;padding:10px 0!important;break-inside:avoid;page-break-inside:avoid}
+.dwrap{position:static!important;break-inside:avoid}.dwrap .dg svg{max-height:95mm;width:100%;height:auto}
+.cp,.facts,.grid4>div{break-inside:avoid}
+.printfoot{display:block;margin-top:14px;padding-top:8px;border-top:1px solid #d5dae2;font-size:9pt;color:#566275}
+a{color:inherit!important;text-decoration:none!important}
+.steps .lbl{background:#0d1726!important;color:#fff!important}
+}
 </style>
 </head>
 <body>
