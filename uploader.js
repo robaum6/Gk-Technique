@@ -600,14 +600,24 @@ function libView() {
 }
 G.views.library = libView;
 
+/* ---------- Extra rules when the notes were written from a video ---------- */
+const VIDEO_RULES = `
+These notes were written by an AI that watched a video. Extra rules:
+- The notes give positions as (x, y) on the SAME grid as the diagram language below. Put every player, goal, mannequin, pole and cone at exactly those coordinates. Do not move them for looks.
+- Keep each activity to 3-5 steps. One step = one ball action (pass, shot, cross, throw, dribble) plus what the goalkeeper does in response, in the same step. Do NOT make separate steps for goalkeeper reactions such as "GK sets", "GK saves", "GK recovers"; fold them into the step of the ball they react to.
+- Give letters (A, B, C…) only to ball actions, and draw exactly one arrow per letter from the player who plays the ball to where it goes. Only add a "g" goalkeeper arrow when the goalkeeper clearly moves to a new spot, and give it the same letter as the step it belongs to.
+- Draw only the servers and attackers who play the ball in that activity.
+- Optional progressions, variations and "if…then" choices go in "reps", not in the steps.
+- Where the notes say "unclear", leave that detail out rather than guessing.`;
+
 /* ---------- Shared store API for the session designer ---------- */
-async function draftFromNotes(notes, prev) {
+async function draftFromNotes(notes, prev, opts = {}) {
   const p = `You help a youth goalkeeper coach design a training session for a club goalkeeper program website. The coach typed rough notes. Turn them into a complete, practical session in the format below.
 Rules:
 - Build exactly what the coach describes: their drills, distances, servers and sequence. Keep their wording where it works. You may tidy the order, split actions into steps, and add short, standard goalkeeping coaching points that fit the drill when the coach gives none.
 - Each activity becomes one block in tech.progs (usually 2-3). If the notes describe a game-like or multi-situational activity in goal, put it in "game"; otherwise "game" is null.
 - Steps: one action per step. If the diagram uses step letters, start each step with the letter then " — ".
-- Draw a diagram for every block that matches the steps exactly: same players, positions and arrows with the same letters.
+- Draw a diagram for every block that matches the steps exactly: same players, positions and arrows with the same letters.${opts.video ? VIDEO_RULES : ''}
 
 ${DSL}
 

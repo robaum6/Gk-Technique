@@ -130,7 +130,8 @@ function landing() {
     ${window.GKVideo && st.me ? `<div class="dzvid" id="dzvid" hidden><p class="small">Paste a link to a public YouTube video of a goalkeeper session. AI watches it, writes up the drills, then drafts the whole session with diagrams for you to check and edit.</p>
      <label class="sr" for="dzyt">YouTube link</label><input id="dzyt" type="url" inputmode="url" placeholder="https://www.youtube.com/watch?v=…">
      <label class="sr" for="dzytnote">Anything to change</label><input id="dzytnote" placeholder="Optional: e.g. only the first two drills, or make it for U12s">
-     <div class="row"><button class="btn pri" id="dzytgo">Build session</button><span class="status" id="dzytst" role="status"></span></div></div>` : ''}
+     <div class="row"><button class="btn pri" id="dzytgo">Watch the video</button><span class="status" id="dzytst" role="status"></span></div>
+     <div id="dzytrev" hidden><label for="dzytnotes"><b>What the AI saw</b> <span class="small">Check it against the video and fix anything wrong (who serves, where people stand, what happens) before it builds the session. Positions are in yards: (sideways from the centre of the goal, out from the goal line).</span></label><textarea id="dzytnotes" rows="14"></textarea><div class="row"><button class="btn pri" id="dzytbuild">Build the session</button><button class="btn ghost" id="dzytagain">Watch again</button></div></div></div>` : ''}
     <div class="cpsearch"><label for="dzq"><b>Copy an existing session and adapt it</b></label>
      <div class="cpbox"><input id="dzq" type="search" placeholder="Start typing a session, topic, drill or coach…" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="dzres">
      <ul class="cpdrop" id="dzres" role="listbox" hidden></ul></div></div>
@@ -146,17 +147,30 @@ function landing() {
     const url = $('#dzyt').value.trim(), note = $('#dzytnote').value.trim(), st2 = $('#dzytst');
     st2.classList.remove('bad');
     if (!/youtu\.?be/i.test(url)) { st2.textContent = 'Paste a YouTube link first (from the Share button on YouTube).'; st2.classList.add('bad'); return; }
-    yt.disabled = true; st2.textContent = 'AI is watching the video. This can take a minute or two…';
+    yt.disabled = true; $('#dzytrev').hidden = true; st2.textContent = 'AI is watching the video. This can take a minute or two…';
     try {
       const notes = await window.GKVideo(url, note, t => { st2.textContent = 'AI is watching the video and writing up the drills… (' + t.split(/\s+/).length + ' words so far)'; }, n => { st2.textContent = 'Google\'s video AI is busy. Trying again (' + n + ' of 3)…'; });
-      st2.textContent = 'Got the drills. Now drafting your session…';
-      const out = await S().draftFromNotes('Notes written from a YouTube video (' + url + '):\n' + notes + (note ? '\n\nThe coach also asks: ' + note : ''), null);
+      $('#dzytnotes').value = notes.replace(/\*\*/g, '');
+      $('#dzytrev').hidden = false; yt.hidden = true;
+      st2.textContent = 'Done watching. Check the write-up below, then build the session.';
+      $('#dzytnotes').scrollIntoView({block: 'start', behavior: 'smooth'});
+    } catch (e) { yt.disabled = false; st2.textContent = S().errText(e); st2.classList.add('bad'); }
+  };
+  const again = $('#dzytagain');
+  if (again) again.onclick = () => { $('#dzytrev').hidden = true; yt.hidden = false; yt.disabled = false; yt.click(); };
+  const build = $('#dzytbuild');
+  if (build) build.onclick = async () => {
+    const url = $('#dzyt').value.trim(), note = $('#dzytnote').value.trim(), notes = $('#dzytnotes').value.trim(), st2 = $('#dzytst');
+    if (!notes) return;
+    build.disabled = true; again.disabled = true; st2.classList.remove('bad'); st2.textContent = 'Drafting your session and drawing the diagrams…';
+    try {
+      const out = await S().draftFromNotes('Notes written from a YouTube video (' + url + ') and checked by the coach:\n' + notes + (note ? '\n\nThe coach also asks: ' + note : ''), null, {video: true});
       if (!location.hash.startsWith('#design')) return;
       const f = fromStore(out); if (!f.author) f.author = savedName();
       startEdit(f, null, null);
       await saveDraft();
       const s3 = $('#dzaist'); if (s3) s3.textContent = 'Built from the video. Check everything below, especially the diagrams.';
-    } catch (e) { yt.disabled = false; st2.textContent = S().errText(e); st2.classList.add('bad'); }
+    } catch (e) { build.disabled = false; again.disabled = false; st2.textContent = S().errText(e); st2.classList.add('bad'); }
   };
   const pool = all.concat((G.mine || []).filter(x => !all.includes(x)));
   const hay = x => [x.title, A.topic(x.topic).name, G.levels[x.level] && G.levels[x.level].name, x.fmt === 'one' ? '1-on-1 one' : 'group', x.author, x.moment, x.objective, (x.subs || []).join(' '), x.tech.progs.map(b => b.name).join(' '), x.game && x.game.name].join(' ').toLowerCase();
