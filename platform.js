@@ -3,7 +3,7 @@
    file uploads and AI drafting. This file provides the same interface on top of Firebase (sign-in, Firestore, Storage)
    and the site's own AI function, so the rest of the app runs unchanged. */
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
-import {getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, updateProfile, signOut} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+import {getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signInWithRedirect, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, updateProfile, signOut} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import {getFirestore, doc as fdoc, collection as fcol, setDoc, deleteDoc, getDoc, onSnapshot as fsnap} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 import {getStorage, ref as sref, uploadBytes, getDownloadURL} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js';
 
@@ -126,7 +126,12 @@ window.GKAuth = {
   ready: authReady,
   get user() { return current; },
   get isOwner() { return isOwnerNow(); },
-  google: () => signInWithPopup(auth, new GoogleAuthProvider()),
+  // Try a pop-up first; if the browser blocks it (common on phones and in embedded previews), switch to a full-page redirect.
+  google: async () => {
+    const pr = new GoogleAuthProvider();
+    try { return await signInWithPopup(auth, pr); }
+    catch (e) { if (/popup-blocked|operation-not-supported|cancelled-popup-request/.test((e && e.code) || '')) return signInWithRedirect(auth, pr); throw e; }
+  },
   email: (e, p) => signInWithEmailAndPassword(auth, e, p),
   signUp: async (name, e, p) => { holdReload = true; try { const c = await createUserWithEmailAndPassword(auth, e, p); if (name) { await updateProfile(c.user, {displayName: name}); try { await setDoc(fdoc(fs, 'users/' + c.user.uid), {name: name.slice(0, 80), at: Date.now()}, {merge: true}); } catch (x) {} } location.reload(); return c; } catch (err) { holdReload = false; throw err; } },
   reset: e => sendPasswordResetEmail(auth, e),
