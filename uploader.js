@@ -513,7 +513,7 @@ function alert0(t) { const a = $('#upact'); if (a) { const p = document.createEl
 /* ---------- Verification requests ---------- */
 let vEl = null;
 function vRefresh() {
-  const b = document.querySelector('nav.views a.dsn');
+  const b = document.querySelector('nav.views a[href="#design"]');
   if (b) { let n = b.querySelector('.nbadge'); if (isOwner && reqs.length) { if (!n) { n = document.createElement('span'); n.className = 'nbadge'; b.appendChild(n); } n.textContent = reqs.length; n.title = reqs.length + ' verification request' + (reqs.length > 1 ? 's' : ''); } else if (n) n.remove(); }
   if (vEl && vEl.isConnected) vCard(vEl);
 }

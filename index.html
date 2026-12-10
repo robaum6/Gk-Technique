@@ -13,6 +13,7 @@
 <meta name="description" content="GK Technique: goalkeeper training sessions for groups and 1-on-1s, with drill diagrams, a tactics board and tools for coaches to design or upload their own sessions.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script>try{var t=localStorage.getItem('gkTheme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}</script>
 <style>
 /* VOICE: a working coach's tool — direct, field-ready, no fluff.
    IDEA: the laminated session-planner sheet a GK coach clips to a board.
@@ -67,6 +68,11 @@ a{color:inherit!important;text-decoration:none!important}
 .cpdrop [role=option]:hover,.cpdrop [role=option][aria-selected=true]{background:var(--soft)}.cpdrop .cpnone{padding:12px;color:var(--mute);font-size:14px}
 #dzytrev{display:flex;flex-direction:column;gap:8px}#dzytrev[hidden]{display:none}#dzytrev label{display:flex;flex-direction:column;gap:4px}#dzytnotes{width:100%;box-sizing:border-box;font-size:14px;line-height:1.45}
 .dzpick{align-self:flex-start;cursor:pointer}.dzflist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}.dzflist:empty{display:none}.dzflist li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 6px 6px 12px;border:1px solid var(--line);border-radius:10px;font-size:14px}.dzflist li>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dzfb{display:flex;gap:4px;flex:none}
+.acct-page h2{font-size:20px;margin:0 0 4px}.acct-page .status:empty{display:none}.acct-page p{margin:0}.acct-page label.stack{display:flex;flex-direction:column;gap:2px}.acct-page .themeopts input[type=radio]{width:18px;height:18px;min-height:0;padding:0;margin:0;flex:none}.acct-page section{background:var(--sheet);border:1px solid var(--line);border-radius:16px;padding:18px 20px;margin:0 0 14px;display:flex;flex-direction:column;gap:10px}
+.acct-page .kv{display:grid;grid-template-columns:150px minmax(0,1fr);gap:6px 12px;font-size:15px}.acct-page .kv dt{color:var(--mute)}.acct-page .kv dd{margin:0;overflow-wrap:anywhere}
+.themeopts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;border:0;padding:0;margin:0}.themeopts label{display:flex;align-items:center;justify-content:center;gap:8px;min-height:48px;border:1.5px solid var(--line);border-radius:12px;cursor:pointer;font-weight:700}.themeopts label:has(input:checked){border-color:#ffb703;background:light-dark(#fff7e0,#2a2310)}.themeopts input{accent-color:#e0a000}
+.acct-page .rowf{display:flex;gap:8px;flex-wrap:wrap}.acct-page .rowf input{flex:1;min-width:180px}.acct-page .danger{border-color:light-dark(#f3c2c2,#5a2626)}.acct-page .danger h2{color:light-dark(#b42318,#ff8a80)}
+@media(max-width:600px){.acct-page .kv{grid-template-columns:1fr;gap:0 0}.acct-page .kv dd{margin-bottom:8px}.acct-page section{padding:16px}}
 </style>
 </head>
 <body>
@@ -145,7 +151,7 @@ nav.views .acctpop a{color:var(--ink);background:none;padding:0;opacity:1;text-d
 .hband .btn.pri{background:#ffb703;border-color:#ffb703;color:#0e2240}.hband2{grid-template-columns:minmax(0,1.2fr) minmax(0,.8fr)}.hcta.left{margin-top:0}
 .hsteps{display:flex;flex-direction:column;gap:12px}.hsteps div{display:flex;align-items:center;gap:12px;font-weight:600}.hsteps b{flex:none;width:38px;height:38px;border-radius:50%;background:#ffb703;color:#0e2240;display:flex;align-items:center;justify-content:center;font-size:17px}
 .hlinks{display:flex;gap:22px;flex-wrap:wrap;margin-bottom:44px}
-@media (prefers-color-scheme:dark){.hkick.dark{color:#ffb703}}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .hkick.dark{color:#ffb703}}:root[data-theme=dark] .hkick.dark{color:#ffb703}
 @media(max-width:800px){.hhgrid,.hband,.hband2{grid-template-columns:minmax(0,1fr)}.hhpic{transform:none}.hband{padding:20px}.hbpic{max-width:260px}.hstats b{font-size:26px}}
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:14px;margin:24px 0 34px}
 .tile{display:flex;flex-direction:column;text-decoration:none;color:var(--ink);background:var(--sheet);border:1px solid var(--line);border-left:6px solid var(--tc);border-radius:14px;padding:16px 18px;transition:transform .15s,box-shadow .15s}
@@ -406,5 +412,6 @@ nav.views a.upnav.dsn[aria-current=page]{background:#ffb703;color:#0e2240}
 <script src="designer.js"></script>
 <script src="tactics.js"></script>
 <script src="auth.js"></script>
+<script src="account.js"></script>
 </body>
 </html>

@@ -3,9 +3,9 @@
    file uploads and AI drafting. This file provides the same interface on top of Firebase (sign-in, Firestore, Storage)
    and the site's own AI function, so the rest of the app runs unchanged. */
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
-import {getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithRedirect, getRedirectResult, sendEmailVerification, reload as reloadUser, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, updateProfile, signOut} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
-import {getFirestore, doc as fdoc, collection as fcol, setDoc, deleteDoc, getDoc, onSnapshot as fsnap} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
-import {getStorage, ref as sref, uploadBytes, getDownloadURL} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js';
+import {getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithRedirect, getRedirectResult, sendEmailVerification, reload as reloadUser, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, updateProfile, signOut, deleteUser} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+import {getFirestore, doc as fdoc, collection as fcol, setDoc, deleteDoc, getDoc, getDocs, onSnapshot as fsnap} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+import {getStorage, ref as sref, uploadBytes, getDownloadURL, listAll, deleteObject} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js';
 
 const C = window.GK_CONFIG || {};
 // Google sign-in runs through this site's own address (netlify.toml forwards /__/auth/ to Firebase), so it works
@@ -191,6 +191,36 @@ window.GKAuth = {
   email: (e, p) => signInWithEmailAndPassword(auth, e, p),
   signUp: async (name, e, p) => { holdReload = true; try { const c = await createUserWithEmailAndPassword(auth, e, p); if (name) { await updateProfile(c.user, {displayName: name}); try { await setDoc(fdoc(fs, 'users/' + c.user.uid), {name: name.slice(0, 80), at: Date.now()}, {merge: true}); } catch (x) {} } location.reload(); return c; } catch (err) { holdReload = false; throw err; } },
   reset: e => sendPasswordResetEmail(auth, e),
+  /* ---------- My account ---------- */
+  rename: async name => {
+    name = String(name || '').trim().slice(0, 80);
+    if (!current || !name) throw new Error('Enter a name.');
+    await updateProfile(current, {displayName: name});
+    await setDoc(fdoc(fs, 'users/' + current.uid), {name, at: Date.now()}, {merge: true});
+    try { localStorage.setItem('gkCoachName', name); } catch (e) {}
+    document.dispatchEvent(new Event('gk-auth'));
+  },
+  verified: async () => { if (!current) return false; try { return (await getDoc(fdoc(fs, 'ver/' + current.uid))).exists(); } catch (e) { return false; } },
+  // Everything this coach has saved, as plain data.
+  exportData: async () => {
+    if (!current) throw new Error('Sign in first.');
+    const u = current.uid, rows = async p => { try { return (await getDocs(fcol(fs, p))).docs.map(d => Object.assign({id: d.id}, d.data())); } catch (e) { return []; } };
+    return {exported: new Date().toISOString(), account: {name: current.displayName || '', email: current.email || '', signIn: (current.providerData[0] || {}).providerId || ''},
+      publicSessions: await rows('lib/' + u + '/s'), privateSessions: await rows('priv/' + u + '/s'),
+      drafts: (await rows('data/users/' + u)).filter(d => d.id !== 'lists'), tacticsBoards: await rows('data/users/' + u + '/lists/boards')};
+  },
+  // Deletes the coach's sessions, drafts, boards, uploads and profile, then the sign-in account itself.
+  deleteAccount: async () => {
+    if (!current) throw new Error('Sign in first.');
+    const u = current.uid, wipe = async p => { try { for (const d of (await getDocs(fcol(fs, p))).docs) await deleteDoc(d.ref); } catch (e) {} };
+    await wipe('lib/' + u + '/s'); await wipe('priv/' + u + '/s'); await wipe('data/users/' + u + '/lists/boards'); await wipe('data/users/' + u);
+    for (const p of ['lib/' + u, 'req/' + u, 'users/' + u]) { try { await deleteDoc(fdoc(fs, p)); } catch (e) {} }
+    try { const all = await listAll(sref(storage, 'uploads/' + u)); for (const it of all.items) { try { await deleteObject(it); } catch (e) {} } } catch (e) {}
+    try { localStorage.removeItem('gkCoachName'); } catch (e) {}
+    holdReload = true;
+    try { await deleteUser(current); } catch (e) { holdReload = false; throw e; }
+    location.hash = 'home'; location.reload();
+  },
   signOut: () => signOut(auth)
 };
 authReady.then(() => document.dispatchEvent(new Event('gk-auth')));
