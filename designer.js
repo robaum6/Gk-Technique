@@ -132,8 +132,8 @@ function landing() {
      <label class="sr" for="dzytnote">Anything to change</label><input id="dzytnote" placeholder="Optional: e.g. only the first two drills, or make it for U12s">
      <div class="row"><button class="btn pri" id="dzytgo">Build session</button><span class="status" id="dzytst" role="status"></span></div></div>` : ''}
     <div class="cpsearch"><label for="dzq"><b>Copy an existing session and adapt it</b></label>
-     <input id="dzq" type="search" placeholder="Search by title, topic, level, drill or coach" autocomplete="off" aria-controls="dzres">
-     <ul class="dzlist cpres" id="dzres" aria-live="polite"></ul></div>
+     <div class="cpbox"><input id="dzq" type="search" placeholder="Start typing a session, topic, drill or coach…" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="dzres">
+     <ul class="cpdrop" id="dzres" role="listbox" hidden></ul></div></div>
    </section>
    <section class="upcard"><h2>My drafts</h2>${D.drafts.length ? `<ul class="dzlist">${D.drafts.map(d => `<li><a href="#design-d-${esc(d.id)}"><b>${esc(d.title || 'Untitled draft')}</b><span>${d.pub ? 'Unsaved edits to a published session · ' : ''}${d.at ? new Date(d.at).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'}) : ''}</span></a><button class="btn ghost danger" data-deld="${esc(d.id)}">Delete</button></li>`).join('')}</ul>` : '<p class="small">No drafts yet.</p>'}</section>
    <div id="dzver"></div>
@@ -160,15 +160,32 @@ function landing() {
   };
   const pool = all.concat((G.mine || []).filter(x => !all.includes(x)));
   const hay = x => [x.title, A.topic(x.topic).name, G.levels[x.level] && G.levels[x.level].name, x.fmt === 'one' ? '1-on-1 one' : 'group', x.author, x.moment, x.objective, (x.subs || []).join(' '), x.tech.progs.map(b => b.name).join(' '), x.game && x.game.name].join(' ').toLowerCase();
+  let hits = [], sel = -1;
+  const q$ = $('#dzq'), box = $('#dzres');
+  const close = () => { box.hidden = true; q$.setAttribute('aria-expanded', 'false'); sel = -1; };
+  const pick = x => { if (x) location.hash = 'design-copy-' + x.id; };
+  const paint = () => box.querySelectorAll('[role=option]').forEach((li, k) => { li.setAttribute('aria-selected', String(k === sel)); if (k === sel) li.scrollIntoView({block: 'nearest'}); });
   const showRes = () => {
-    const q = ($('#dzq').value || '').trim().toLowerCase(), words = q.split(/\s+/).filter(Boolean);
-    let hits = words.length ? pool.filter(x => { const h = hay(x); return words.every(w => h.includes(w)); }) : pool;
-    if (words.length) hits = hits.slice().sort((a, b) => (b.title.toLowerCase().includes(q) ? 1 : 0) - (a.title.toLowerCase().includes(q) ? 1 : 0));
-    const max = words.length ? 20 : 6, shown = hits.slice(0, max);
-    $('#dzres').innerHTML = (shown.length ? shown.map(x => `<li><a href="#${esc(x.id)}"><b>${esc(x.title)}</b><span>${x.up && x.up.priv ? '<em class="vtag priv">Private</em>' : ''}${esc(A.topic(x.topic).name)} · ${esc(G.levels[x.level].name)} · ${x.fmt === 'one' ? '1-on-1' : 'Group'}${x.author ? ' · ' + esc(x.author) : ''}</span></a><a class="btn" href="#design-copy-${esc(x.id)}">Copy</a></li>`).join('') : `<li class="small cpnone">No sessions match "${esc(q)}".</li>`)
-      + (hits.length > max ? `<li class="small cpnone">${words.length ? 'Showing ' + max + ' of ' + hits.length + '. Add another word to narrow it down.' : pool.length + ' sessions in all. Type to search.'}</li>` : '');
+    const q = (q$.value || '').trim().toLowerCase(), words = q.split(/\s+/).filter(Boolean);
+    if (!words.length) return close();
+    hits = pool.filter(x => { const h = hay(x); return words.every(w => h.includes(w)); })
+      .sort((a, b) => (b.title.toLowerCase().includes(q) ? 1 : 0) - (a.title.toLowerCase().includes(q) ? 1 : 0)).slice(0, 8);
+    sel = -1;
+    box.innerHTML = hits.length ? hits.map((x, k) => `<li role="option" id="cpo${k}" data-k="${k}" aria-selected="false"><b>${esc(x.title)}</b><span>${x.up && x.up.priv ? '<em class="vtag priv">Private</em>' : ''}${esc(A.topic(x.topic).name)} · ${esc(G.levels[x.level].name)} · ${x.fmt === 'one' ? '1-on-1' : 'Group'}${x.author ? ' · ' + esc(x.author) : ''}</span></li>`).join('')
+      : `<li class="cpnone">No sessions match "${esc(q)}".</li>`;
+    box.hidden = false; q$.setAttribute('aria-expanded', 'true');
+    box.querySelectorAll('[role=option]').forEach(li => li.onmousedown = e => { e.preventDefault(); pick(hits[+li.dataset.k]); });
   };
-  $('#dzq').oninput = showRes; showRes();
+  q$.onkeydown = e => {
+    if (box.hidden) return;
+    if (e.key === 'ArrowDown') { e.preventDefault(); sel = Math.min(hits.length - 1, sel + 1); paint(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(0, sel - 1); paint(); }
+    else if (e.key === 'Enter') { e.preventDefault(); pick(hits[sel < 0 ? 0 : sel]); }
+    else if (e.key === 'Escape') close();
+  };
+  q$.onblur = () => setTimeout(close, 150);
+  q$.onfocus = () => { if (q$.value.trim()) showRes(); };
+  q$.oninput = showRes;
   if (st.vCard) st.vCard($('#dzver'));
   document.querySelectorAll('[data-deld]').forEach(b => b.onclick = async () => {
     if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Tap again to delete'; return; }
