@@ -1,5 +1,5 @@
 window.GK = {
-intro: "Goalkeeper sessions for ages 11–18, Classic through Academy, sorted by topic and level. Each session is built for one coach working with 3–6 goalkeepers, with resting keepers serving. Open a session for its full plan and drill diagrams, or add your own with Design a session or Upload a session.",
+intro: "Goalkeeper sessions for ages 11–18, Classic through Academy, sorted by topic and level. Each session is built for one coach working with 3–6 goalkeepers, with resting keepers serving. Open a session for its full plan and drill diagrams, or add your own with Design a session.",
 topics: [
  {id:'fw', name:'Footwork & Handling', short:'FH', color:'var(--fw)', subs:'Set position, shuffle, cross-step, drop step, recovery, scoop, basket, W/contour, catch vs parry'},
  {id:'ss', name:'Shot Stopping', short:'SS', color:'var(--ss)', subs:'Collapse and power dives, tips, parries, reaction saves, second saves, positioning'},
