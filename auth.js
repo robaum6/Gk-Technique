@@ -4,15 +4,18 @@
   const nav = document.querySelector('nav.views');
   const slot = document.createElement('div');
   slot.className = 'acct';
-  nav.after(slot);
+  nav.appendChild(slot);
 
   function paint() {
     const A = window.GKAuth, u = A && A.user;
     if (!A) { slot.innerHTML = ''; return; }
     if (!u) { slot.innerHTML = '<button class="btn acctbtn" id="acctin">Sign in</button>'; slot.querySelector('#acctin').onclick = () => open('in'); return; }
     const name = u.displayName || (u.email || '').split('@')[0] || 'Coach';
-    slot.innerHTML = `<details class="acctmenu"><summary aria-label="Account"><span class="avatar">${esc(name.slice(0, 1).toUpperCase())}</span><span class="acctname">${esc(name)}</span></summary><div class="acctpop"><b>${esc(name)}</b><span>${esc(u.email || '')}</span>${A.isOwner ? '<em>Program owner</em>' : ''}<a href="#design">My sessions and drafts</a><a href="#tactics">My tactics boards</a><button class="btn ghost" id="acctout">Sign out</button></div></details>`;
+    slot.innerHTML = `<details class="acctmenu"><summary aria-label="Account"><span class="avatar">${esc(name.slice(0, 1).toUpperCase())}</span><span class="acctname">${esc(name)}</span></summary><div class="acctpop"><b>${esc(name)}</b><span>${esc(u.email || '')}</span>${A.isOwner ? '<em>Program owner</em>' : ''}${!A.emailVerified && u.email ? '<div class="acctver"><span>Your email isn\'t confirmed yet.</span><button class="btn sm" id="acctver">Send confirmation email</button><button class="btn ghost sm" id="acctchk">I\'ve confirmed it</button><small id="acctvst"></small></div>' : ''}<a href="#design">My sessions and drafts</a><a href="#tactics">My tactics boards</a><button class="btn ghost" id="acctout">Sign out</button></div></details>`;
     slot.querySelector('#acctout').onclick = () => A.signOut();
+    const sv = slot.querySelector('#acctver'), ck = slot.querySelector('#acctchk'), vs = slot.querySelector('#acctvst');
+    if (sv) sv.onclick = async () => { try { await A.sendVerify(); vs.textContent = 'Sent. Open the link in the email, then click "I\'ve confirmed it".'; } catch (e) { vs.textContent = msgOf(e); } };
+    if (ck) ck.onclick = async () => { try { if (await A.refresh()) location.reload(); else vs.textContent = 'Not confirmed yet. Open the link in the email first.'; } catch (e) { vs.textContent = msgOf(e); } };
   }
 
   const msgOf = e => {
@@ -21,7 +24,9 @@
     if (c.includes('email-already-in-use')) return 'There\'s already an account with that email. Sign in instead.';
     if (c.includes('weak-password')) return 'Use a password of at least 6 characters.';
     if (c.includes('invalid-email')) return 'Check the email address.';
-    if (c.includes('popup-closed')) return '';
+    if (c.includes('popup-closed') || c.includes('cancelled-popup')) return '';
+    if (c.includes('popup-blocked')) return 'Your browser blocked the Google sign-in window. Click the blocked pop-up icon at the right end of the address bar, choose "Always allow pop-ups" for this site, then try again. Or use email and password below.';
+    if (c.includes('account-exists')) return 'That email already has an account with a password. Sign in with email and password instead.';
     if (c.includes('unauthorized-domain')) return 'This web address isn\'t allowed to sign in yet. The site owner needs to add it in Firebase under Authentication → Settings → Authorized domains.';
     if (c.includes('api-key-not-valid')) return 'The site\'s Firebase settings (config.js) aren\'t filled in correctly.';
     if (c.includes('too-many-requests')) return 'Too many tries. Wait a minute and try again.';
@@ -54,23 +59,4 @@
     box.onclick = e => { if (e.target === box) close(); };
     box.querySelector('#asw').onclick = e => { e.preventDefault(); open(up ? 'in' : 'up'); };
     const rs = box.querySelector('#arst');
-    if (rs) rs.onclick = async e => { e.preventDefault(); const em = box.querySelector('#ae').value.trim(); if (!em) return st('Type your email above first.', true); try { await GKAuth.reset(em); st('Check your email for a reset link.'); } catch (er) { st(msgOf(er), true); } };
-    box.querySelector('#ag').onclick = async () => { st('Opening Google…'); try { await GKAuth.google(); st('Signed in.'); } catch (er) { st(msgOf(er), true); } };
-    box.querySelector('#af').onsubmit = async e => {
-      e.preventDefault();
-      const em = box.querySelector('#ae').value.trim(), pw = box.querySelector('#ap').value;
-      st(up ? 'Creating your account…' : 'Signing in…');
-      try { if (up) await GKAuth.signUp(box.querySelector('#an').value.trim(), em, pw); else await GKAuth.email(em, pw); st('Signed in.'); }
-      catch (er) { st(msgOf(er), true); }
-    };
-    setTimeout(() => (box.querySelector('#an') || box.querySelector('#ae')).focus(), 50);
-    document.addEventListener('keydown', esc1);
-  }
-  function esc1(e) { if (e.key === 'Escape') close(); }
-  function close() { const b = document.querySelector('.authm'); if (b) b.remove(); document.removeEventListener('keydown', esc1); }
-
-  window.GKSignIn = () => open('in');
-  document.addEventListener('gk-auth', paint);
-  document.addEventListener('click', e => { const m = document.querySelector('.acctmenu[open]'); if (m && !m.contains(e.target)) m.open = false; });
-  paint();
-})();
+    if (rs) rs.onclick = async e => { e.preventDefault(); const em = box.querySelector('#ae').value.trim(); if (!em) return st('Type your email above first.', true); try { await GKAuth.reset(em); st('C
