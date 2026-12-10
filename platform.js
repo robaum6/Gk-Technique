@@ -122,6 +122,41 @@ async function sample(prompt, opts = {}) {
 }
 sample.limits = async () => ({images: 6});
 
+/* ---------- AI watches a public YouTube video (Gemini, through the site's /api/video function) ---------- */
+async function watchVideo(url, note, onText) {
+  if (!current) throw new Error('Sign in to build a session from a video.');
+  const token = await current.getIdToken();
+  const res = await fetch(C.videoEndpoint || '/api/video', {
+    method: 'POST', headers: {'content-type': 'application/json', authorization: 'Bearer ' + token},
+    body: JSON.stringify({url, note: note || ''})
+  });
+  if (!res.ok || !res.body) { let m = ''; try { m = (await res.json()).error; } catch (e) {} throw new Error(m || 'Building from a video is not available right now.'); }
+  const reader = res.body.getReader(), dec = new TextDecoder();
+  let buf = '', text = '', finish = '';
+  for (;;) {
+    const {value, done} = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, {stream: true}).replace(/\r/g, '');
+    let i;
+    while ((i = buf.indexOf('\n\n')) >= 0) {
+      const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
+      const line = chunk.split('\n').find(l => l.startsWith('data:'));
+      if (!line) continue;
+      let ev; try { ev = JSON.parse(line.slice(5)); } catch (e) { continue; }
+      if (ev.error) throw new Error(ev.error.message || 'The video AI failed.');
+      const c = ev.candidates && ev.candidates[0];
+      if (!c) continue;
+      for (const p of (c.content && c.content.parts) || []) if (typeof p.text === 'string') { text += p.text; onText && onText(text); }
+      if (c.finishReason) finish = c.finishReason;
+    }
+  }
+  text = text.trim();
+  if (!text) throw new Error(finish === 'SAFETY' ? 'The AI would not describe that video.' : 'The AI could not read that video. It only works with public YouTube videos.');
+  if (/^NOT_GK\b/.test(text)) throw new Error('That video does not seem to show goalkeeper training.');
+  return text;
+}
+window.GKVideo = watchVideo;
+
 /* ---------- the window.claude interface the app expects ---------- */
 const spaces = {db, user, assets, sample};
 const api = {use: async name => { await authReady; return spaces[name] || null; }};

@@ -613,7 +613,7 @@ ${DSL}
 
 ${SCHEMA}
 Also allowed: "warm": {"id": one of ${G.warmups.map(w => '"' + w.id + '"').join(', ')}, "note": "twist"} or null, "end": {"name": "end of session game", "min": "", "setup": "", "seq": [], "reps": "", "score": "", "cp": [], "dg": ""} or null, "easier": "", "harder": "".` +
-  (prev ? `\n\nCurrent session:\n${JSON.stringify(prev)}\n\nThe coach asks: <<<${notes.slice(0, 2000)}>>>\nReturn the full updated JSON. Change only what the coach asked for.` : `\n\nCoach's notes:\n<<<${notes.slice(0, 3000)}>>>`);
+  (prev ? `\n\nCurrent session:\n${JSON.stringify(prev)}\n\nThe coach asks: <<<${notes.slice(0, 2000)}>>>\nReturn the full updated JSON. Change only what the coach asked for.` : `\n\nCoach's notes:\n<<<${notes.slice(0, 9000)}>>>`);
   const r = await sample(p, {modelTier: 'complex'});
   if (r.truncated) throw new Error('The answer was cut off. Try shorter notes.');
   return clean(parseJSON(r.text));
