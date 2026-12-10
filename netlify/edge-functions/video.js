@@ -4,7 +4,7 @@
 // Settings (Netlify > Site configuration > Environment variables):
 //   GEMINI_API_KEY    your Google AI Studio key (required)
 //   FIREBASE_API_KEY  the apiKey from config.js (required, used to check sign-in)
-//   GEMINI_MODEL      optional, defaults to gemini-3.8-flash
+//   GEMINI_MODEL      optional first choice of model; if it is busy the site falls back to the others below
 const json = (status, error) => new Response(JSON.stringify({error}), {status, headers: {'content-type': 'application/json'}});
 
 // Accepts youtube.com/watch?v=, youtu.be/, youtube.com/shorts/, m.youtube.com and music links. Returns the 11-character id.
@@ -57,22 +57,28 @@ export default async (request) => {
   const note = typeof body.note === 'string' ? body.note.slice(0, 1000) : '';
 
   // 3. Ask Gemini to watch it, streaming so long videos don't time out.
-  const model = Netlify.env.get('GEMINI_MODEL') || 'gemini-3.8-flash';
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, {
-    method: 'POST',
-    headers: {'content-type': 'application/json', 'x-goog-api-key': key},
-    body: JSON.stringify({
-      contents: [{parts: [{file_data: {file_uri: 'https://www.youtube.com/watch?v=' + id}}, {text: PROMPT(note)}]}],
-      generationConfig: {temperature: 0.3, maxOutputTokens: 6000}
-    })
-  });
-  if (r.status === 429) return json(429, 'The video AI is busy or has hit today\'s limit. Try again later.');
-  if (!r.ok || !r.body) {
+  // The site asks again with attempt 1, 2 when a model is busy, so each retry tries the next model.
+  const models = [...new Set([Netlify.env.get('GEMINI_MODEL'), 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash'].filter(Boolean))];
+  const start = Math.max(0, Math.min(models.length - 1, parseInt(body.attempt, 10) || 0));
+  let last = '';
+  for (let k = start; k < models.length; k++) {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(models[k])}:streamGenerateContent?alt=sse`, {
+      method: 'POST',
+      headers: {'content-type': 'application/json', 'x-goog-api-key': key},
+      body: JSON.stringify({
+        contents: [{parts: [{file_data: {file_uri: 'https://www.youtube.com/watch?v=' + id}}, {text: PROMPT(note)}]}],
+        generationConfig: {temperature: 0.3, maxOutputTokens: 6000}
+      })
+    });
+    if (r.ok && r.body) return new Response(r.body, {headers: {'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-gk-model': models[k]}});
     let m = ''; try { m = (await r.json()).error.message || ''; } catch (e) {}
-    if (/private|unlisted|not available|could not|unsupported/i.test(m)) return json(400, 'The AI could not open that video. It only works with public YouTube videos.');
-    return json(502, m || 'The video AI failed. Try again.');
+    last = m;
+    if (/private|unlisted|not available|could not|unsupported/i.test(m) && r.status === 400) return json(400, 'The AI could not open that video. It only works with public YouTube videos.');
+    if (r.status === 401 || r.status === 403) return json(502, 'The Gemini key on Netlify was refused: ' + m);
+    // 404: that model name is not available on this key; 429/500/503: busy. Either way try the next model.
+    if (![404, 429, 500, 503].includes(r.status)) break;
   }
-  return new Response(r.body, {headers: {'content-type': 'text/event-stream', 'cache-control': 'no-store'}});
+  return json(503, /quota|limit/i.test(last) ? 'The video AI has hit today\'s free limit. Try again tomorrow.' : 'The video AI is very busy right now. Wait a minute and try again.');
 };
 
 export const config = {path: '/api/video'};
