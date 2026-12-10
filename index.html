@@ -393,6 +393,9 @@ nav.views a.upnav.dsn[aria-current=page]{background:#ffb703;color:#0e2240}
 .dzlist span{font-size:13px;color:var(--mute)}
 .dz select#dzcopy{flex:1 1 260px;width:auto}
 @media(max-width:760px){.dzcols{grid-template-columns:minmax(0,1fr)}.dzdg{order:-1}.dz input.dzmin{width:100%;flex:1 1 100%}}
+/* Light mode: blue outlines on topic cards and tactics board tools */
+.tile{border-top-color:light-dark(#4a7bd6,var(--line));border-right-color:light-dark(#4a7bd6,var(--line));border-bottom-color:light-dark(#4a7bd6,var(--line))}
+.tbside button{border-color:light-dark(#4a7bd6,var(--line))}
 </style>
 <footer>Goalkeeper session plans by topic and level. Adjust distances and service to suit your group.</footer>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
