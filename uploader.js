@@ -586,7 +586,7 @@ function libView() {
   const chip = (k, t, n) => `<button class="chip" data-lf="${k}" aria-pressed="${libF === k}">${t} <span class="small">${n}</span></button>`;
   v.innerHTML = `<div class="wrap page up lib"><h1>My library</h1>
    <p>Every session you've made. Public sessions are live in the program for every coach. Private ones stay here, and only you can see them. Switch any session either way at any time.</p>
-   <div class="row libtop"><a class="btn pri" href="#design-new">Design a session</a><a class="btn" href="#upload">Upload a session</a><a class="btn ghost" href="#design">My drafts</a></div>
+   <div class="row libtop"><a class="btn pri" href="#design-new">Design a session</a><a class="btn ghost" href="#design">My drafts</a></div>
    <div class="filters">${chip('all', 'All', all.length)}${chip('pub', 'Public', pub.length)}${chip('priv', 'Private', G.mine.length)}</div>
    ${list.length ? `<ul class="dzlist liblist">${list.map(s => `<li><a href="#${esc(s.id)}"><b>${esc(s.title)}</b><span>${s.up.priv ? '<em class="vtag priv">Private</em>' : '<em class="vtag">Public</em>'}${esc(A.topic(s.topic).name)} · ${esc(G.levels[s.level].name)} · ${s.fmt === 'one' ? '1-on-1' : 'Group'}</span></a><span class="libb"><a class="btn" href="#design-up-${esc(s.up.sid)}">Edit</a><button class="btn ghost" data-lv="${esc(s.up.sid)}">${s.up.priv ? 'Make public' : 'Make private'}</button></span></li>`).join('')}</ul>`
      : `<p class="small">${all.length ? 'Nothing here with this filter.' : 'No sessions yet. Design or upload one and it lands here.'}</p>`}
