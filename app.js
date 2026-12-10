@@ -183,7 +183,7 @@ function landing() {
   $('#view').innerHTML = `<section class="hhero"><div class="wrap hhgrid">
     <div class="hhtext">
      <span class="hkick">Goalkeeper training</span>
-     <h1>Sessions your keepers will actually love.</h1>
+     <h1>Built for goalkeeper development.</h1>
      <p>Ready-to-run plans for groups and 1-on-1s, with clear drill diagrams, a tactics board, and tools to design or upload your own.</p>
      <div class="hcta"><a class="btn pri" href="#group">Browse group sessions</a><a class="btn hghost" href="#one">1-on-1 sessions</a></div>
     </div>
