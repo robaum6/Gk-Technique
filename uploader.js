@@ -611,6 +611,23 @@ These notes were written by an AI that watched a video. Extra rules:
 - Where the notes say "unclear", leave that detail out rather than guessing.`;
 
 /* ---------- Shared store API for the session designer ---------- */
+// Design a session > From photos or files: read up to 6 pages/photos (images or PDFs) and draft a session from them.
+async function draftFromFiles(files, hint, onStatus) {
+  if (!sample) throw new Error('AI drafting is not available here.');
+  const imgs = [], texts = [];
+  for (const f of files) {
+    if (imgs.length >= 6) break;
+    onStatus && onStatus('Reading ' + f.name + '…');
+    if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) { const r = await readPdf(f, 6 - imgs.length); imgs.push(...r.images); if (r.text) texts.push(r.text); }
+    else imgs.push(await readImage(f));
+  }
+  if (!imgs.length) throw new Error('Could not read any pages from those files.');
+  onStatus && onStatus('AI is reading ' + (imgs.length === 1 ? 'the page' : 'all ' + imgs.length + ' pages') + '…');
+  const r = await sample(buildPrompt(texts.join('\n\n'), hint || {}) + (imgs.length > 1 ? '\nThe pictures are pages or photos of ONE session, in order. Combine them into a single session.' : ''),
+    {modelTier: 'complex', images: imgs, onText: ({text}) => onStatus && text && onStatus('AI is writing the session… ' + text.length.toLocaleString() + ' characters')});
+  if (r.truncated) throw new Error('The answer was cut off. Try fewer pages.');
+  return clean(parseJSON(r.text));
+}
 async function draftFromNotes(notes, prev, opts = {}) {
   const p = `You help a youth goalkeeper coach design a training session for a club goalkeeper program website. The coach typed rough notes. Turn them into a complete, practical session in the format below.
 Rules:
@@ -630,7 +647,7 @@ Also allowed: "warm": {"id": one of ${G.warmups.map(w => '"' + w.id + '"').join(
 }
 window.GKStore = {
   get ready() { return ready; }, get db() { return db; }, get me() { return me; }, get isAdmin() { return isAdmin; }, get isOwner() { return isOwner; }, get canWrite() { return canWrite; }, get hasClaude() { return !!sample; },
-  clean, dgs, errText, rid, draftFromNotes, vCard,
+  clean, dgs, errText, rid, draftFromNotes, draftFromFiles, vCard,
   visHTML, bindVis, findUp,
   async publish(session, pub, priv) {
     const uid = pub ? pub.uid : me, sid = pub ? pub.sid : rid();

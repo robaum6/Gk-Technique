@@ -126,7 +126,12 @@ function landing() {
    <h1>Design a session</h1>
    <p>Build a session right here: the warm-up, technical progressions with diagrams, and the in-goal block. Drafts save automatically and only you can see them until you publish.</p>
    <section class="upcard"><h2>Start something new</h2>
-    <div class="row"><a class="btn pri" href="#design-new">Blank session</a>${window.GKVideo && st.me ? '<button class="btn" id="dzvidopen" aria-expanded="false" aria-controls="dzvid">From a YouTube video</button>' : ''}</div>
+    <div class="row"><a class="btn pri" href="#design-new">Blank session</a>${st.hasClaude && st.me ? '<button class="btn" id="dzfileopen" aria-expanded="false" aria-controls="dzfile">From photos or files</button>' : ''}${window.GKVideo && st.me ? '<button class="btn" id="dzvidopen" aria-expanded="false" aria-controls="dzvid">From a YouTube video</button>' : ''}</div>
+    ${st.hasClaude && st.me ? `<div class="dzvid" id="dzfile" hidden><p class="small">Add photos or PDFs of a session plan: printed sheets, handwritten notes, whiteboard drawings or screenshots. Up to 6 pages in all, in order. AI reads them and drafts the session with diagrams for you to check and edit.</p>
+     <label class="btn ghost dzpick">Choose photos or files<input id="dzfiles" type="file" accept="image/*,application/pdf" multiple hidden></label>
+     <ul class="dzflist" id="dzflist"></ul>
+     <label class="sr" for="dzfnote">Notes for the AI</label><input id="dzfnote" placeholder="Optional: e.g. U12 group, skip the warm-up, add coaching points">
+     <div class="row"><button class="btn pri" id="dzfgo" disabled>Build session</button><span class="status" id="dzfst" role="status"></span></div></div>` : ''}
     ${window.GKVideo && st.me ? `<div class="dzvid" id="dzvid" hidden><p class="small">Paste a link to a public YouTube video of a goalkeeper session. AI watches it, writes up the drills, then drafts the whole session with diagrams for you to check and edit.</p>
      <label class="sr" for="dzyt">YouTube link</label><input id="dzyt" type="url" inputmode="url" placeholder="https://www.youtube.com/watch?v=…">
      <label class="sr" for="dzytnote">Anything to change</label><input id="dzytnote" placeholder="Optional: e.g. only the first two drills, or make it for U12s">
@@ -140,8 +145,41 @@ function landing() {
    <div id="dzver"></div>
    <section class="upcard"><h2>My sessions <a class="small" href="#library">Open my library</a></h2>${mine.length ? `<ul class="dzlist">${mine.map(s => `<li><a href="#${esc(s.id)}"><b>${esc(s.title)}</b><span>${s.up.priv ? '<em class="vtag priv">Private</em>' : '<em class="vtag">Public</em>'}${esc(A.topic(s.topic).name)} · ${esc(G.levels[s.level].name)}</span></a><a class="btn" href="#design-up-${esc(s.up.sid)}">Edit</a></li>`).join('')}</ul>` : '<p class="small">Nothing saved yet.</p>'}</section>
   </div>`;
-  const vo = $('#dzvidopen');
-  if (vo) vo.onclick = () => { const p = $('#dzvid'), open = p.hidden; p.hidden = !open; vo.setAttribute('aria-expanded', String(open)); if (open) $('#dzyt').focus(); };
+  const toggle = (btn, panel, other, otherBtn) => { if (!btn) return; btn.onclick = () => { const p = $(panel), open = p.hidden; p.hidden = !open; btn.setAttribute('aria-expanded', String(open)); const o = $(other); if (open && o) { o.hidden = true; const ob = $(otherBtn); if (ob) ob.setAttribute('aria-expanded', 'false'); } }; };
+  toggle($('#dzvidopen'), '#dzvid', '#dzfile', '#dzfileopen');
+  toggle($('#dzfileopen'), '#dzfile', '#dzvid', '#dzvidopen');
+  let picked = [];
+  const fl = $('#dzflist'), fgo = $('#dzfgo');
+  const drawFiles = () => {
+    if (!fl) return;
+    fl.innerHTML = picked.map((f, k) => `<li><span>${k + 1}. ${esc(f.name)}</span><span class="dzfb"><button class="ib" data-fup="${k}" aria-label="Move up" ${k ? '' : 'disabled'}>↑</button><button class="ib" data-frm="${k}" aria-label="Remove ${esc(f.name)}">×</button></span></li>`).join('');
+    fgo.disabled = !picked.length;
+    fl.querySelectorAll('[data-frm]').forEach(b => b.onclick = () => { picked.splice(+b.dataset.frm, 1); drawFiles(); });
+    fl.querySelectorAll('[data-fup]').forEach(b => b.onclick = () => { const k = +b.dataset.fup; [picked[k - 1], picked[k]] = [picked[k], picked[k - 1]]; drawFiles(); });
+  };
+  const fin = $('#dzfiles');
+  if (fin) fin.onchange = () => {
+    const st3 = $('#dzfst'); st3.classList.remove('bad'); st3.textContent = '';
+    for (const f of fin.files) {
+      if (!/^image\//.test(f.type) && f.type !== 'application/pdf' && !/\.pdf$/i.test(f.name)) { st3.textContent = f.name + ' is not a photo or PDF, so it was skipped.'; st3.classList.add('bad'); continue; }
+      if (f.size > 25e6) { st3.textContent = f.name + ' is too big (over 25 MB).'; st3.classList.add('bad'); continue; }
+      if (picked.length < 6) picked.push(f); else { st3.textContent = 'Up to 6 files at a time.'; st3.classList.add('bad'); }
+    }
+    fin.value = ''; drawFiles();
+  };
+  if (fgo) fgo.onclick = async () => {
+    const st3 = $('#dzfst'); if (!picked.length) return;
+    fgo.disabled = true; st3.classList.remove('bad');
+    try {
+      const out = await S().draftFromFiles(picked, {notes: $('#dzfnote').value.trim()}, t => { st3.textContent = t; });
+      if (!location.hash.startsWith('#design')) return;
+      const f = fromStore(out); if (!f.author) f.author = savedName();
+      picked = [];
+      startEdit(f, null, null);
+      await saveDraft();
+      const s3 = $('#dzaist'); if (s3) s3.textContent = 'Built from your files. Check everything below, especially the diagrams.';
+    } catch (e) { fgo.disabled = false; st3.textContent = S().errText(e); st3.classList.add('bad'); }
+  };
   const yt = $('#dzytgo');
   if (yt) yt.onclick = async () => {
     const url = $('#dzyt').value.trim(), note = $('#dzytnote').value.trim(), st2 = $('#dzytst');
