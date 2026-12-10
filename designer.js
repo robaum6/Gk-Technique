@@ -126,7 +126,11 @@ function landing() {
    <h1>Design a session</h1>
    <p>Build a session right here: the warm-up, technical progressions with diagrams, and the in-goal block. Drafts save automatically and only you can see them until you publish.</p>
    <section class="upcard"><h2>Start something new</h2>
-    <div class="row"><a class="btn pri" href="#design-new">Blank session</a></div>
+    <div class="row"><a class="btn pri" href="#design-new">Blank session</a>${window.GKVideo && st.me ? '<button class="btn" id="dzvidopen" aria-expanded="false" aria-controls="dzvid">From a YouTube video</button>' : ''}</div>
+    ${window.GKVideo && st.me ? `<div class="dzvid" id="dzvid" hidden><p class="small">Paste a link to a public YouTube video of a goalkeeper session. AI watches it, writes up the drills, then drafts the whole session with diagrams for you to check and edit.</p>
+     <label class="sr" for="dzyt">YouTube link</label><input id="dzyt" type="url" inputmode="url" placeholder="https://www.youtube.com/watch?v=…">
+     <label class="sr" for="dzytnote">Anything to change</label><input id="dzytnote" placeholder="Optional: e.g. only the first two drills, or make it for U12s">
+     <div class="row"><button class="btn pri" id="dzytgo">Build session</button><span class="status" id="dzytst" role="status"></span></div></div>` : ''}
     <div class="cpsearch"><label for="dzq"><b>Copy an existing session and adapt it</b></label>
      <input id="dzq" type="search" placeholder="Search by title, topic, level, drill or coach" autocomplete="off" aria-controls="dzres">
      <ul class="dzlist cpres" id="dzres" aria-live="polite"></ul></div>
@@ -135,6 +139,25 @@ function landing() {
    <div id="dzver"></div>
    <section class="upcard"><h2>My sessions <a class="small" href="#library">Open my library</a></h2>${mine.length ? `<ul class="dzlist">${mine.map(s => `<li><a href="#${esc(s.id)}"><b>${esc(s.title)}</b><span>${s.up.priv ? '<em class="vtag priv">Private</em>' : '<em class="vtag">Public</em>'}${esc(A.topic(s.topic).name)} · ${esc(G.levels[s.level].name)}</span></a><a class="btn" href="#design-up-${esc(s.up.sid)}">Edit</a></li>`).join('')}</ul>` : '<p class="small">Nothing saved yet.</p>'}</section>
   </div>`;
+  const vo = $('#dzvidopen');
+  if (vo) vo.onclick = () => { const p = $('#dzvid'), open = p.hidden; p.hidden = !open; vo.setAttribute('aria-expanded', String(open)); if (open) $('#dzyt').focus(); };
+  const yt = $('#dzytgo');
+  if (yt) yt.onclick = async () => {
+    const url = $('#dzyt').value.trim(), note = $('#dzytnote').value.trim(), st2 = $('#dzytst');
+    st2.classList.remove('bad');
+    if (!/youtu\.?be/i.test(url)) { st2.textContent = 'Paste a YouTube link first (from the Share button on YouTube).'; st2.classList.add('bad'); return; }
+    yt.disabled = true; st2.textContent = 'AI is watching the video. This can take a minute or two…';
+    try {
+      const notes = await window.GKVideo(url, note, t => { st2.textContent = 'AI is watching the video and writing up the drills… (' + t.split(/\s+/).length + ' words so far)'; }, n => { st2.textContent = 'Google\'s video AI is busy. Trying again (' + n + ' of 3)…'; });
+      st2.textContent = 'Got the drills. Now drafting your session…';
+      const out = await S().draftFromNotes('Notes written from a YouTube video (' + url + '):\n' + notes + (note ? '\n\nThe coach also asks: ' + note : ''), null);
+      if (!location.hash.startsWith('#design')) return;
+      const f = fromStore(out); if (!f.author) f.author = savedName();
+      startEdit(f, null, null);
+      await saveDraft();
+      const s3 = $('#dzaist'); if (s3) s3.textContent = 'Built from the video. Check everything below, especially the diagrams.';
+    } catch (e) { yt.disabled = false; st2.textContent = S().errText(e); st2.classList.add('bad'); }
+  };
   const pool = all.concat((G.mine || []).filter(x => !all.includes(x)));
   const hay = x => [x.title, A.topic(x.topic).name, G.levels[x.level] && G.levels[x.level].name, x.fmt === 'one' ? '1-on-1 one' : 'group', x.author, x.moment, x.objective, (x.subs || []).join(' '), x.tech.progs.map(b => b.name).join(' '), x.game && x.game.name].join(' ').toLowerCase();
   const showRes = () => {
@@ -178,7 +201,7 @@ function editor() {
    <div class="tabs" role="tablist"><button role="tab" aria-selected="${!pv}" data-tab="build">Build</button><button role="tab" aria-selected="${pv}" data-tab="preview">Preview</button></div></div>
    ${pv ? `<div id="dzprev">${A.sheetHTML(Object.assign({}, previewObj(), {id: 'preview', n: ''}), true)}</div>` : `
 
-   ${st.hasClaude ? `<section class="upcard ai"><h2>Help me write it</h2><p class="small">${hasContent() ? 'Tell AI what to change, add or tidy up. It edits the session below.' : 'Describe the session in your own words: drills, servers, distances, sequence. AI fills in the form and draws the diagrams. You can change anything afterwards.'}</p><textarea id="dzai" rows="3" placeholder="${hasContent() ? 'e.g. Add a third progression where S2 plays a live 1v1. Tidy the coaching points.' : 'e.g. Block saves for U12s. GK in a 4-yard mini goal, S1 and S2 6 yards out pass across and shoot. Then a 1v1 from the top of the box. End with a game of GK wars.'}"></textarea><div class="row"><button class="btn" id="dzaigo">${hasContent() ? 'Ask AI to change it' : 'Draft it for me'}</button><span class="status" id="dzaist" role="status"></span></div>${!hasContent() && window.GKVideo ? `<div class="dzvid"><div class="plab">Or build it from a YouTube video</div><p class="small">Paste a link to a public YouTube video of a goalkeeper session. AI watches it, writes up the drills, then drafts the session. Anything you write in the box above is passed on too, e.g. "only the first two drills" or "make it for U12s".</p><div class="row"><input id="dzyt" type="url" inputmode="url" placeholder="https://www.youtube.com/watch?v=…" aria-label="YouTube link"><button class="btn" id="dzytgo">Build from video</button></div><span class="status" id="dzytst" role="status"></span></div>` : ''}</section>` : ''}
+   ${st.hasClaude ? `<section class="upcard ai"><h2>Help me write it</h2><p class="small">${hasContent() ? 'Tell AI what to change, add or tidy up. It edits the session below.' : 'Describe the session in your own words: drills, servers, distances, sequence. AI fills in the form and draws the diagrams. You can change anything afterwards.'}</p><textarea id="dzai" rows="3" placeholder="${hasContent() ? 'e.g. Add a third progression where S2 plays a live 1v1. Tidy the coaching points.' : 'e.g. Block saves for U12s. GK in a 4-yard mini goal, S1 and S2 6 yards out pass across and shoot. Then a 1v1 from the top of the box. End with a game of GK wars.'}"></textarea><div class="row"><button class="btn" id="dzaigo">${hasContent() ? 'Ask AI to change it' : 'Draft it for me'}</button><span class="status" id="dzaist" role="status"></span></div></section>` : ''}
    <section class="upcard"><h2>Basics</h2><div class="ugrid">
     <label class="wide">Coach's name<input data-p="author" value="${esc(s.author || '')}" maxlength="80" placeholder="Your name, shown on the session as Designed by" autocomplete="name"></label>
     <label class="wide">Title<input data-p="title" value="${esc(s.title)}" maxlength="120" placeholder="e.g. Block saves and recovery"></label>
@@ -278,27 +301,6 @@ function bindEditor() {
     clearTimeout(D.saveT);
     try { await S().db.collection('data/users/' + S().me).doc(D.draftId).delete(); } catch (e) {}
     D.s = null; D.draftId = null; D.pub = null; location.hash = 'design';
-  };
-  const yt = $('#dzytgo');
-  if (yt) yt.onclick = async () => {
-    const url = $('#dzyt').value.trim(), st2 = $('#dzytst'), note = ($('#dzai') && $('#dzai').value.trim()) || '';
-    st2.classList.remove('bad');
-    if (!/youtu\.?be/i.test(url)) { st2.textContent = 'Paste a YouTube link first (from the Share button on YouTube).'; st2.classList.add('bad'); return; }
-    yt.disabled = true; const ag = $('#dzaigo'); if (ag) ag.disabled = true;
-    st2.textContent = 'AI is watching the video. This can take a minute or two for longer videos…';
-    try {
-      const notes = await window.GKVideo(url, note, t => { st2.textContent = 'AI is watching the video and writing up the drills… (' + t.split(/\s+/).length + ' words so far)'; }, n => { st2.textContent = 'Google\'s video AI is busy. Trying again (' + n + ' of 3)…'; });
-      st2.textContent = 'Got the drills. Now drafting your session…';
-      const keep = {topic: D.s.topic, level: D.s.level, fmt: D.s.fmt};
-      const out = await S().draftFromNotes('Notes written from a YouTube video (' + url + '):\n' + notes + (note ? '\n\nThe coach also asks: ' + note : ''), null);
-      D.s = fromStore(out);
-      if (keep.topic) D.s.topic = keep.topic;
-      if (keep.level) D.s.level = keep.level;
-      D.s.fmt = keep.fmt || D.s.fmt || '';
-      D.vidNotes = notes; D.vidUrl = url;
-      scheduleSave(); editor();
-      const s3 = $('#dzaist'); if (s3) s3.textContent = 'Built from the video. Check everything below, especially the diagrams.';
-    } catch (e) { yt.disabled = false; if (ag) ag.disabled = false; st2.textContent = S().errText(e); st2.classList.add('bad'); }
   };
   const ai = $('#dzaigo');
   if (ai) ai.onclick = async () => {
