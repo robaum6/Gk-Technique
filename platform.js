@@ -123,12 +123,25 @@ async function sample(prompt, opts = {}) {
 sample.limits = async () => ({images: 6});
 
 /* ---------- AI watches a public YouTube video (Gemini, through the site's /api/video function) ---------- */
-async function watchVideo(url, note, onText) {
+const BUSY = /high demand|overloaded|unavailable|try again later|very busy|resource.?exhausted/i;
+async function watchVideo(url, note, onText, onRetry) {
+  // Google's video models are sometimes overloaded. If nothing has come back yet, wait and try the next model.
+  for (let attempt = 0; ; attempt++) {
+    let got = false;
+    try { return await watchOnce(url, note, t => { got = true; onText && onText(t); }, attempt); }
+    catch (e) {
+      if (got || attempt >= 3 || !BUSY.test(e.message || '')) throw e;
+      onRetry && onRetry(attempt + 1);
+      await new Promise(r => setTimeout(r, 4000 * (attempt + 1)));
+    }
+  }
+}
+async function watchOnce(url, note, onText, attempt) {
   if (!current) throw new Error('Sign in to build a session from a video.');
   const token = await current.getIdToken();
   const res = await fetch(C.videoEndpoint || '/api/video', {
     method: 'POST', headers: {'content-type': 'application/json', authorization: 'Bearer ' + token},
-    body: JSON.stringify({url, note: note || ''})
+    body: JSON.stringify({url, note: note || '', attempt: Math.min(attempt, 2)})
   });
   if (!res.ok || !res.body) { let m = ''; try { m = (await res.json()).error; } catch (e) {} throw new Error(m || 'Building from a video is not available right now.'); }
   const reader = res.body.getReader(), dec = new TextDecoder();

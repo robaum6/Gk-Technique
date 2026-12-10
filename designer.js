@@ -287,7 +287,7 @@ function bindEditor() {
     yt.disabled = true; const ag = $('#dzaigo'); if (ag) ag.disabled = true;
     st2.textContent = 'AI is watching the video. This can take a minute or two for longer videos…';
     try {
-      const notes = await window.GKVideo(url, note, t => { st2.textContent = 'AI is watching the video and writing up the drills… (' + t.split(/\s+/).length + ' words so far)'; });
+      const notes = await window.GKVideo(url, note, t => { st2.textContent = 'AI is watching the video and writing up the drills… (' + t.split(/\s+/).length + ' words so far)'; }, n => { st2.textContent = 'Google\'s video AI is busy. Trying again (' + n + ' of 3)…'; });
       st2.textContent = 'Got the drills. Now drafting your session…';
       const keep = {topic: D.s.topic, level: D.s.level, fmt: D.s.fmt};
       const out = await S().draftFromNotes('Notes written from a YouTube video (' + url + '):\n' + notes + (note ? '\n\nThe coach also asks: ' + note : ''), null);
