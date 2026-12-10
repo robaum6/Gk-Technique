@@ -7,3 +7,17 @@
   [headers.values]
     X-Content-Type-Options = "nosniff"
     Referrer-Policy = "strict-origin-when-cross-origin"
+
+# Google sign-in goes through the site's own address and is passed on to Firebase.
+# Replace gk-technique-c1884 if your Firebase project ID is different.
+[[redirects]]
+  from = "/__/auth/*"
+  to = "https://gk-technique-c1884.firebaseapp.com/__/auth/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/__/firebase/*"
+  to = "https://gk-technique-c1884.firebaseapp.com/__/firebase/:splat"
+  status = 200
+  force = true
