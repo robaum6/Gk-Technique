@@ -79,7 +79,7 @@ export default async (request) => {
       send(': started\n\n');
       try {
         let last = '', status = 0;
-        let meta = true;
+        let meta = false;
         for (let k = start; k < models.length; k++) {
           const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(models[k])}:streamGenerateContent?alt=sse`, {
             method: 'POST',
@@ -96,6 +96,7 @@ export default async (request) => {
           }
           let m = ''; try { m = (await r.json()).error.message || ''; } catch (e) {}
           last = m; status = r.status;
+          console.log('[video] ' + models[k] + ' -> ' + r.status + ' ' + m.slice(0, 300));
           // Some models refuse a custom frame rate: ask the same model again without it.
           if (r.status === 400 && meta && /fps|video_metadata|videoMetadata/i.test(m)) { meta = false; k--; continue; }
           if (r.status === 400 && /private|unlisted|not available|could not|unsupported/i.test(m)) return fail('The AI could not open that video. It only works with public YouTube videos.');
@@ -103,16 +104,9 @@ export default async (request) => {
           // 404: that model is not available on this key; 429/500/503: busy. Either way try the next model.
           if (![404, 429, 500, 503].includes(r.status)) return fail(m || 'The video AI failed (' + r.status + '). Try again.');
         }
-        fail(/quota|limit/i.test(last) && status === 429 ? 'The video AI has hit today\'s free limit. Try again tomorrow.' : 'The video AI is very busy right now. Wait a minute and try again.');
+        const said = last ? ' (Google said: ' + last.slice(0, 160) + ')' : '';
+        fail(status === 429 && /quota|limit|exhausted/i.test(last) ? 'The video AI has hit its free usage limit for now. Try again in a few minutes, or tomorrow if it keeps happening.' + said : 'The video AI is very busy right now. Wait a minute and try again.' + said);
       } catch (e) {
         fail('The video AI failed: ' + (e && e.message || e));
       } finally {
-        clearInterval(ping);
-        if (open) { try { ctrl.close(); } catch (e) {} }
-      }
-    }
-  });
-  return new Response(stream, {headers: {'content-type': 'text/event-stream', 'cache-control': 'no-store'}});
-};
-
-export const config = {path: '/api/video'};
+        clearInte
