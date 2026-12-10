@@ -109,4 +109,12 @@ export default async (request) => {
       } catch (e) {
         fail('The video AI failed: ' + (e && e.message || e));
       } finally {
-        clearInte
+        clearInterval(ping);
+        if (open) { try { ctrl.close(); } catch (e) {} }
+      }
+    }
+  });
+  return new Response(stream, {headers: {'content-type': 'text/event-stream', 'cache-control': 'no-store'}});
+};
+
+export const config = {path: '/api/video'};
