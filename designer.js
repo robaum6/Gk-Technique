@@ -8,7 +8,7 @@ const LBL = ['', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', '1', '2', '3', '4', '5'
 const blk = (name, game) => Object.assign({name, min: '', setup: '', seq: [''], reps: '', cp: [''], dg: 'G'}, game ? {score: ''} : {});
 const savedName = () => { try { return localStorage.getItem('gkCoachName') || ''; } catch (e) { return ''; } };
 const blank = (fmt) => ({author: savedName(), fmt: fmt === 'one' ? 'one' : '', title: '', topic: '', level: '', subs: [], moment: '', objective: '', equip: '', source: '', tech: {min: '', progs: [blk('Activity 1')]}, game: null, noGame: '', end: null, warm: null, dist: '', q: [], easier: '', harder: ''});
-let D = {s: null, draftId: null, pub: null, tab: 'build', drafts: [], sub: null, saveT: null, busy: false, arg: null};
+let D = {priv: false, s: null, draftId: null, pub: null, tab: 'build', drafts: [], sub: null, saveT: null, busy: false, arg: null};
 
 /* ---------- helpers ---------- */
 const get = (o, p) => p.split('.').reduce((a, k) => a == null ? a : a[k], o);
@@ -51,7 +51,7 @@ function status(t, bad) { const el = $('#dzstatus'); if (el) { el.textContent = 
 function subDrafts() {
   const st = S(); if (D.sub || !st.db || !st.me) return;
   D.sub = st.db.collection('data/users/' + st.me).onSnapshot(snap => {
-    D.drafts = snap.docs.map(d => { const v = d.data() || {}; return {id: d.id, title: typeof (v.s && v.s.title) === 'string' ? v.s.title.slice(0, 120) : '', at: +v.at || 0, raw: v.s, pub: v.pub && typeof v.pub.sid === 'string' ? {sid: v.pub.sid, uid: String(v.pub.uid || '')} : null}; }).sort((a, b) => b.at - a.at);
+    D.drafts = snap.docs.map(d => { const v = d.data() || {}; return {id: d.id, title: typeof (v.s && v.s.title) === 'string' ? v.s.title.slice(0, 120) : '', at: +v.at || 0, raw: v.s, pub: v.pub && typeof v.pub.sid === 'string' ? {sid: v.pub.sid, uid: String(v.pub.uid || ''), priv: !!v.pub.priv} : null, priv: !!v.priv}; }).sort((a, b) => b.at - a.at);
     if ((location.hash.slice(1) || '') === 'design' && !D.s) landing();
   }, () => {});
 }
@@ -65,7 +65,7 @@ async function saveDraft() {
   const st = S(); if (!st.db || !st.me || !D.s) return;
   if (!D.draftId) { D.draftId = st.rid(); history.replaceState(null, '', '#design-d-' + D.draftId); }
   try {
-    await st.db.collection('data/users/' + st.me).doc(D.draftId).set({s: JSON.parse(JSON.stringify(D.s)), at: Date.now(), pub: D.pub ? {sid: D.pub.sid, uid: D.pub.uid} : null});
+    await st.db.collection('data/users/' + st.me).doc(D.draftId).set({s: JSON.parse(JSON.stringify(D.s)), at: Date.now(), pub: D.pub ? {sid: D.pub.sid, uid: D.pub.uid, priv: !!D.pub.priv} : null, priv: !!D.priv});
     status('Draft saved · only you can see it');
   } catch (e) { status('Could not save the draft: ' + st.errText(e), true); }
 }
@@ -88,16 +88,16 @@ G.views.design = (arg) => {
     if (D.s && D.draftId === id) return editor();
     const d = D.drafts.find(x => x.id === id);
     if (!d) { v.innerHTML = msg('Design a session', 'Loading your draft…'); return retry(arg); }
-    return startEdit(fromStore(d.raw), id, d.pub ? Object.assign({}, d.pub, pubInfo(d.pub.sid)) : null);
+    return startEdit(fromStore(d.raw), id, d.pub ? Object.assign({}, d.pub, pubInfo(d.pub.sid)) : null, d.priv);
   }
   if (arg.startsWith('up-')) {
-    const sid = arg.slice(3), s = (G.community || []).find(x => x.up.sid === sid);
+    const sid = arg.slice(3), s = st.findUp(sid);
     if (!s) { v.innerHTML = msg('Edit a coach session', 'Loading that session… <a href="#group">Back to all sessions</a>'); return retry(arg); }
     if (s.up.uid !== st.me && !st.isOwner) { v.innerHTML = msg('Edit a coach session', 'Only the coach who added this session, or the program owner, can edit it.'); return; }
     if (D.s && D.pub && D.pub.sid === sid) return editor();
     const existing = D.drafts.find(x => x.pub && x.pub.sid === sid);
     const copy = JSON.parse(JSON.stringify(existing ? existing.raw : s)); ['id', 'up', 'at', 'n'].forEach(k => delete copy[k]);
-    return startEdit(fromStore(copy), existing ? existing.id : null, {sid, uid: s.up.uid, files: s.up.files, at: s.at});
+    return startEdit(fromStore(copy), existing ? existing.id : null, {sid, uid: s.up.uid, files: s.up.files, at: s.at, priv: !!s.up.priv}, existing ? existing.priv : !!s.up.priv);
   }
   if (arg.startsWith('copy-')) {
     const src = A.ALL().find(x => x.id === arg.slice(5));
@@ -111,16 +111,16 @@ G.views.design = (arg) => {
   }
   landing();
 };
-const pubInfo = sid => { const s = (G.community || []).find(x => x.up.sid === sid); return s ? {files: s.up.files, at: s.at} : {files: [], at: Date.now()}; };
+const pubInfo = sid => { const s = S().findUp(sid); return s ? {files: s.up.files, at: s.at, priv: !!s.up.priv} : {files: [], at: Date.now()}; };
 let tries = 0;
 function retry(arg) { if (++tries > 25) { tries = 0; return; } setTimeout(() => { if (D.arg === arg && location.hash.slice(1) === 'design-' + arg) G.views.design(arg); }, 500); }
-function startEdit(s, draftId, pub) { tries = 0; D.s = s; D.draftId = draftId; D.pub = pub; D.tab = 'build'; editor(); }
+function startEdit(s, draftId, pub, priv) { tries = 0; D.s = s; D.draftId = draftId; D.pub = pub; D.priv = !!priv; D.tab = 'build'; editor(); }
 if (/^#design/.test(location.hash)) setTimeout(() => A.route(), 0);
 addEventListener('hashchange', () => { if (D.s && D.saveT && !location.hash.startsWith('#design-d-' + D.draftId)) saveDraft(); });
 
 /* ---------- landing ---------- */
 function landing() {
-  const st = S(), mine = (G.community || []).filter(x => x.up.uid === st.me);
+  const st = S(), mine = (G.community || []).filter(x => x.up.uid === st.me).concat(G.mine || []).sort((a, b) => (b.at || 0) - (a.at || 0));
   const all = A.ALL().filter(x => !x.concept);
   $('#view').innerHTML = `<div class="wrap page up dz">
    <h1>Design a session</h1>
@@ -131,7 +131,7 @@ function landing() {
    </section>
    <section class="upcard"><h2>My drafts</h2>${D.drafts.length ? `<ul class="dzlist">${D.drafts.map(d => `<li><a href="#design-d-${esc(d.id)}"><b>${esc(d.title || 'Untitled draft')}</b><span>${d.pub ? 'Unsaved edits to a published session · ' : ''}${d.at ? new Date(d.at).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'}) : ''}</span></a><button class="btn ghost danger" data-deld="${esc(d.id)}">Delete</button></li>`).join('')}</ul>` : '<p class="small">No drafts yet.</p>'}</section>
    <div id="dzver"></div>
-   <section class="upcard"><h2>My published sessions</h2>${mine.length ? `<ul class="dzlist">${mine.map(s => `<li><a href="#${esc(s.id)}"><b>${esc(s.title)}</b><span>${esc(A.topic(s.topic).name)} · ${esc(G.levels[s.level].name)}</span></a><a class="btn" href="#design-up-${esc(s.up.sid)}">Edit</a></li>`).join('')}</ul>` : '<p class="small">Nothing published yet.</p>'}</section>
+   <section class="upcard"><h2>My sessions <a class="small" href="#library">Open my library</a></h2>${mine.length ? `<ul class="dzlist">${mine.map(s => `<li><a href="#${esc(s.id)}"><b>${esc(s.title)}</b><span>${s.up.priv ? '<em class="vtag priv">Private</em>' : '<em class="vtag">Public</em>'}${esc(A.topic(s.topic).name)} · ${esc(G.levels[s.level].name)}</span></a><a class="btn" href="#design-up-${esc(s.up.sid)}">Edit</a></li>`).join('')}</ul>` : '<p class="small">Nothing saved yet.</p>'}</section>
   </div>`;
   $('#dzcopygo').onclick = () => { const v = $('#dzcopy').value; if (v) location.hash = 'design-copy-' + v; };
   if (st.vCard) st.vCard($('#dzver'));
@@ -198,7 +198,8 @@ function editor() {
     <label>Make it harder<input data-p="harder" value="${esc(s.harder)}"></label>
     <label class="wide">Questions to ask the GK (one per line)<textarea data-p="q" data-kind="lines" rows="2">${esc(s.q.join('\n'))}</textarea></label>
    </div></section>`}
-   <div class="dzbar"><span class="status" id="dzstatus" role="status">${D.draftId ? 'Draft saved · only you can see it' : 'Not saved yet'}</span><span class="dzbarb">${D.draftId ? '<button class="btn ghost danger" id="dzdel">Delete draft</button>' : ''}<button class="btn ghost" id="dzsave">Save draft</button><button class="btn pri" id="dzpub">${D.pub ? 'Save changes' : 'Publish'}</button></span></div>
+   ${(!D.pub || D.pub.uid === S().me) ? S().visHTML('dzvis', D.priv) : ''}
+   <div class="dzbar"><span class="status" id="dzstatus" role="status">${D.draftId ? 'Draft saved · only you can see it' : 'Not saved yet'}</span><span class="dzbarb">${D.draftId ? '<button class="btn ghost danger" id="dzdel">Delete draft</button>' : ''}<button class="btn ghost" id="dzsave">Save draft</button><button class="btn pri" id="dzpub">${pubLabel()}</button></span></div>
   </div>`;
   bindEditor();
   if (D.focusAI && $('#dzai')) { D.focusAI = false; $('#dzai').focus(); }
@@ -258,6 +259,7 @@ function bindEditor() {
   };
   $('#dzsave').onclick = () => saveDraft();
   $('#dzpub').onclick = () => publish();
+  S().bindVis('dzvis', v => { D.priv = v; const b = $('#dzpub'); if (b) b.textContent = pubLabel(); scheduleSave(); });
   const del = $('#dzdel');
   if (del) del.onclick = async () => {
     if (del.dataset.sure !== '1') { del.dataset.sure = '1'; del.textContent = 'Tap again to delete'; return; }
@@ -282,6 +284,7 @@ function bindEditor() {
     } catch (e) { ai.disabled = false; s2.textContent = S().errText(e); s2.classList.add('bad'); }
   };
 }
+const pubLabel = () => D.pub && !!D.pub.priv === D.priv ? 'Save changes' : D.priv ? 'Save to my library' : 'Publish';
 async function publish() {
   const s = D.s, miss = [];
   if (!(s.author || '').trim()) miss.push('your name');
@@ -291,14 +294,14 @@ async function publish() {
   if (s.fmt !== 'one' && s.fmt !== 'group') miss.push('group or 1-on-1');
   if (!s.tech.progs.some(b => b.seq.some(x => x.trim()))) miss.push('at least one step');
   if (miss.length) return status('Add ' + miss.join(', ') + ' before publishing.', true);
-  const b = $('#dzpub'); b.disabled = true; status('Publishing…');
+  const b = $('#dzpub'); b.disabled = true; status(D.priv ? 'Saving…' : 'Publishing…');
   try {
     clearTimeout(D.saveT);
     const out = previewObj();
     for (const k of out.tech.progs.concat(out.game ? [out.game] : [], out.end ? [out.end] : [])) if (k.dg === 'G') k.dg = '';
-    const sid = await S().publish(out, D.pub);
+    const sid = await S().publish(out, D.pub, D.priv);
     if (D.draftId) { try { await S().db.collection('data/users/' + S().me).doc(D.draftId).delete(); } catch (e) {} }
-    D.s = null; D.draftId = null; D.pub = null;
+    D.s = null; D.draftId = null; D.pub = null; D.priv = false;
     location.hash = 'up-' + sid;
   } catch (e) { b.disabled = false; status('Could not publish: ' + S().errText(e), true); }
 }

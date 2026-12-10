@@ -236,15 +236,15 @@ function sheetHTML(s, preview) {
   const t = topic(s.topic), lv = G.levels[s.level];
   const wu = s.warm && (G.warmups.find(w => w.id === s.warm.id) || (s.warm.id === 'custom' && s.warm.name ? {name: s.warm.name} : null));
   const same = ALL().filter(x => x.topic === s.topic && isOne(x) === isOne(s)), i = same.indexOf(s);
-  const prev = same[i - 1], next = same[i + 1];
+  const prev = i < 0 ? null : same[i - 1], next = i < 0 ? null : same[i + 1];
   const en = s.end && s.end.name ? s.end : null;
   const P = s.tech.progs, gm = s.game, ov = (G.ovr && G.ovr[s.id]) || {};
   const prog = (p, j) => `<div class="prog" id="p${j + 1}"><div class="ph"><span class="pn">P${j + 1}</span><h3>${esc(p.name.replace(/^P\d\s*·\s*/, ''))}</h3>${p.min ? `<span class="pmin">${esc(p.min)}</span>` : ''}</div><div class="ptxt">${p.setup ? `<p class="setup">${esc(p.setup)}</p>` : ''}${steps(p.seq)}${p.reps ? `<p class="reps"><b>Reps</b> ${esc(p.reps)}</p>` : ''}${cp(p.cp)}</div>${dg(ov['p' + j] || p.dg, p.cap, 'p' + j)}</div>`;
-  const nav = `<div class="pnav">${prev ? `<a href="#${prev.id}" class="pv">← ${esc(prev.title)}</a>` : '<span></span>'}<a href="${(isOne(s) ? '#one-topic-' : '#topic-') + s.topic}">All ${esc(t.name)}</a>${next ? `<a href="#${next.id}" class="nx">${esc(next.title)} →</a>` : '<span></span>'}</div>`;
+  const nav = `<div class="pnav">${prev ? `<a href="#${prev.id}" class="pv">← ${esc(prev.title)}</a>` : '<span></span>'}${s.up && s.up.priv ? '<a href="#library">My library</a>' : `<a href="${(isOne(s) ? '#one-topic-' : '#topic-') + s.topic}">All ${esc(t.name)}</a>`}${next ? `<a href="#${next.id}" class="nx">${esc(next.title)} →</a>` : '<span></span>'}</div>`;
   const tmin = s.tech.min || '~20 min', gmin = gm && gm.min || '~20 min';
   const extras = [s.dist && `<div class="cp"><b>Distribution link</b>${esc(s.dist)}</div>`, s.q && `<div class="cp"><b>Questions to ask the GK</b>${list(s.q)}</div>`, s.easier && `<div class="cp ez"><b>Make it easier</b>${esc(s.easier)}</div>`, s.harder && `<div class="cp hd"><b>Make it harder</b>${esc(s.harder)}</div>`].filter(Boolean).join('');
   return `<article class="sheet${preview ? ' preview' : ''}" style="--tc:${t.color}">
-  <div class="sh-head">${preview ? '' : nav}<div class="meta"><span class="pill">${esc(t.name)}</span><span class="pill lv">${esc(lv.name)} · ${esc(lv.who)}</span>${s.moment ? `<span class="pill">${esc(s.moment)}</span>` : ''}${isOne(s) ? '<span class="pill onepill">1-on-1 · 1–2 GKs</span>' : ''}${s.concept ? '<span class="pill cpill">Concept for review</span>' : ''}${s.up ? (isVer(s) ? '<span class="pill cpill vpill">✓ Verified coach</span>' : '<span class="pill cpill">Coach session</span>') : '<span class="pill cpill vpill">✓ Verified</span>'}</div><h1>${esc(s.title)}</h1><p>${esc(s.objective)}</p></div>
+  <div class="sh-head">${preview ? '' : nav}<div class="meta"><span class="pill">${esc(t.name)}</span><span class="pill lv">${esc(lv.name)} · ${esc(lv.who)}</span>${s.moment ? `<span class="pill">${esc(s.moment)}</span>` : ''}${isOne(s) ? '<span class="pill onepill">1-on-1 · 1–2 GKs</span>' : ''}${s.concept ? '<span class="pill cpill">Concept for review</span>' : ''}${s.up && s.up.priv ? '<span class="pill privpill">Private</span>' : ''}${s.up ? (isVer(s) ? '<span class="pill cpill vpill">✓ Verified coach</span>' : '<span class="pill cpill">Coach session</span>') : '<span class="pill cpill vpill">✓ Verified</span>'}</div><h1>${esc(s.title)}</h1><p>${esc(s.objective)}</p></div>
   <nav class="flow" aria-label="Session plan">
    <a href="#" data-go="wu" style="flex:1.2"><small>5–10 min</small><b>Warm-up game</b><span>${wu ? esc(wu.name) : 'Coach\'s choice'}</span></a>
    <a href="#" data-go="tech" style="flex:3"><small>${esc(tmin)}</small><b>Technical</b><span>${P.length} progression${P.length > 1 ? 's' : ''}</span></a>
@@ -273,15 +273,17 @@ function key() {
   const cell = (src, lab) => `<div class="krow"><div class="dg">${diagram('F;W 6;TOP 0;V 4;' + src, ++uidN).svg}</div><span>${esc(lab)}</span></div>`;
   $('#view').innerHTML = `<div class="wrap page"><h1>Diagram key</h1><p>Every diagram is top-down with the goal at the top, drawn to scale in yards. Letters on the arrows (A, B, C…) match the numbered steps beside each diagram, and a small key under every diagram lists the arrow types it uses.</p><div class="gl"><div class="twocol"><div><h2>People and equipment</h2>${K.map(([s, l]) => cell(s, l)).join('')}</div><div><h2>Arrows</h2>${A.map(([s, l]) => cell(s, l)).join('')}</div></div></div></div>`;
 }
+const findS = h => ALL().find(x => x.id === h) || (h.startsWith('up-') && (G.mine || []).find(x => x.id === h));
 function route(keep) {
   const h = location.hash.slice(1) || 'home';
-  const s0 = ALL().find(x => x.id === h);
+  const s0 = findS(h);
   const oneH = h === 'one' || h.startsWith('one-topic-');
   if (oneH || (s0 && isOne(s0))) G.newFmt = 'one'; else if (h === 'home' || h === 'group' || h.startsWith('topic-') || s0) G.newFmt = '';
   const sec = h === 'principles' || h === 'key' || h === 'upload' || h === 'tactics' ? h : oneH ? 'one' : h.startsWith('design') ? 'design' : s0 && isOne(s0) ? 'one' : h === 'home' ? 'home' : 'group';
   document.querySelectorAll('nav.views a').forEach(a => a.setAttribute('aria-current', a.getAttribute('href') === '#' + sec ? 'page' : 'false'));
-  const s = ALL().find(x => x.id === h);
-  if (s) session(s); else if (h === 'principles') principles(); else if (h === 'key') key();
+  const s = findS(h);
+  if (s) session(s);
+  else if (h === 'library' && G.views && G.views.library) G.views.library(); else if (h === 'principles') principles(); else if (h === 'key') key();
   else if ((h === 'upload' || h.startsWith('edit-')) && G.views && G.views.upload) G.views.upload(h.startsWith('edit-') ? h.slice(5) : null);
   else if (h === 'tactics' && G.views && G.views.tactics) G.views.tactics();
   else if ((h === 'design' || h.startsWith('design-')) && G.views && G.views.design) G.views.design(h.slice(7).replace(/^-/, ''));

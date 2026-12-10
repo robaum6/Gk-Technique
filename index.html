@@ -29,6 +29,14 @@ button{font:inherit;cursor:pointer}a{color:inherit}
 .wrap{max-width:1240px;margin:0 auto;padding:0 max(4vw,14px)}
 html{scroll-padding-top:80px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.vis{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:14px 0 4px;display:grid;grid-template-columns:1fr 1fr;gap:8px}.vis legend{font-weight:700;padding:0 4px;font-size:14px}
+.visopt{display:flex;gap:10px;align-items:flex-start;padding:10px;border:1.5px solid var(--line);border-radius:10px;cursor:pointer;min-height:44px}.visopt:has(input:checked){border-color:#ffb703;background:light-dark(#fff7e0,#2a2310)}.visopt input{margin-top:3px;accent-color:#e0a000;width:18px;height:18px;flex:none}.visopt span{display:flex;flex-direction:column;gap:2px}.visopt small{font-size:12px;color:var(--mute)}
+.vtag{font-style:normal;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:#15803d;margin-right:8px}.vtag.priv{color:#b45309}
+.pill.privpill{background:#334155;color:#fff;border-color:#334155}
+.libtop{margin:4px 0 14px;flex-wrap:wrap}.lib .filters{margin-bottom:8px}.libb{display:flex;gap:8px;flex:none}
+@media(max-width:600px){.vis{grid-template-columns:1fr}.liblist li{flex-wrap:wrap}.liblist li>a:first-child{flex-basis:100%}}
+.up .visopt{flex-direction:row}.up .visopt input[type=radio]{width:18px;min-height:0;height:18px;padding:0;margin:3px 0 0;flex:none}
+.lib .chip{color:var(--ink);border-color:var(--line)}.lib .chip[aria-pressed=true]{background:var(--navy);color:#fff;border-color:var(--navy)}.lib .chip[aria-pressed=true] .small{color:#ffffffb0}
 </style>
 </head>
 <body>

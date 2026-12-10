@@ -3,6 +3,7 @@
 const G = window.GK, A = window.GKapp, esc = A.esc;
 const $ = s => document.querySelector(s);
 G.community = [];
+G.mine = [];
 G.verified = new Set();
 G.verInfo = {};
 G.hidden = new Set();
@@ -53,11 +54,14 @@ const fromDoc = (uid, snap) => {
   const files = Array.isArray(v.files) ? v.files.filter(f => f && typeof f.id === 'string' && /^[\w-]+$/.test(f.id)).map(f => ({id: f.id, url: typeof f.url === 'string' && /^https:\/\//.test(f.url) ? f.url.slice(0, 1000) : '', name: str(f.name, 80) || 'Original plan', type: str(f.type, 60)})) : [];
   return Object.assign(s, {id: 'up-' + snap.id, up: {uid, sid: snap.id, files}, at: +v.at || 0});
 };
+const spath = (uid, sid, priv) => (priv ? 'priv/' : 'lib/') + uid + '/s/' + sid;
+const findUp = sid => G.community.find(x => x.up.sid === sid) || G.mine.find(x => x.up.sid === sid);
 const rebuild = () => {
   G.community = [...byCoach.values()].flat();
   const h = location.hash.slice(1);
+  if (h === 'library' && !document.querySelector('.edm')) { libView(); return; }
   if (h === 'home' || h === '' || h === 'group' || h === 'one' || h.includes('topic-')) A.refresh();
-  else if (h.startsWith('up-') && !document.querySelector('.edm')) { if (/Loading coach upload/.test(($('#view h1') || {}).textContent || '')) A.route(); else if (G.community.some(x => x.id === h)) A.rerender(); }
+  else if (h.startsWith('up-') && !document.querySelector('.edm')) { if (/Loading coach upload/.test(($('#view h1') || {}).textContent || '')) A.route(); else if (G.community.some(x => x.id === h) || G.mine.some(x => x.id === h)) A.rerender(); }
 };
 
 if (/^#(upload|edit-)/.test(location.hash)) setTimeout(() => A.route(), 0);
@@ -102,6 +106,7 @@ if (/^#(upload|edit-)/.test(location.hash)) setTimeout(() => A.route(), 0);
     if (h === 'home' || h === '' || h === 'group' || h === 'one' || h.includes('topic-')) A.refresh();
     vRefresh();
   }, () => {});
+  if (me) db.collection('priv/' + me + '/s').onSnapshot(sn => { G.mine = sn.docs.map(x => { const o = fromDoc(me, x); o.up.priv = true; return o; }); rebuild(); }, () => {});
   if (isOwner) db.collection('req').onSnapshot(sn => { reqs = sn.docs.map(d => { const v = d.data() || {}; return {uid: d.id, name: str(v.name, 80), about: str(v.about, 500), at: +v.at || 0, status: v.status === 'declined' ? 'declined' : 'pending'}; }).filter(r => r.status === 'pending').sort((a, b) => a.at - b.at); vRefresh(); }, () => {});
   db.collection('lib').onSnapshot(snap => {
     const ids = new Set(snap.docs.map(d => d.id));
@@ -214,7 +219,7 @@ function parseJSON(t) {
 }
 
 /* ---------- Upload view ---------- */
-const st = {files: [], images: [], text: '', draft: null, editing: null, busy: false, hint: {topic: '', level: '', fmt: '', notes: ''}};
+const st = {priv: false, files: [], images: [], text: '', draft: null, editing: null, busy: false, hint: {topic: '', level: '', fmt: '', notes: ''}};
 const levelName = k => G.levels[k].name;
 function msg(h, p, extra = '') { return `<div class="wrap page up"><h1>${h}</h1><p>${p}</p>${extra}</div>`; }
 
@@ -225,7 +230,7 @@ G.views.upload = (editSid) => {
   if (!ready) { v.innerHTML = msg('Upload a session', 'Connecting…'); return; }
   if (!db || !me) { v.innerHTML = msg('Upload a session', 'Sign in to upload your session plans. It only takes a moment.', '<p><button class="btn pri" onclick="window.GKSignIn && GKSignIn()">Sign in or create an account</button></p>'); return; }
   if (editSid) {
-    const s = G.community.find(x => x.up.sid === editSid);
+    const s = findUp(editSid);
     if (!s) { v.innerHTML = msg('Edit a session', 'Loading that session… If it doesn\'t appear, it may have been removed. <a href="#group">Back to all sessions</a>'); return; }
     if (s.up.uid !== me && !isOwner) { v.innerHTML = msg('Edit a session', 'Only the coach who uploaded this session, or the program owner, can edit it.'); return; }
     if (!st.editing || st.editing.sid !== editSid) {
@@ -277,7 +282,8 @@ function editorHTML() {
     <textarea id="fb" rows="2" placeholder="e.g. In Activity 2, S2 is central at 14 yards. Add the coaching point about patience. Make Screen 3 the in-goal block."></textarea>
     <div class="row"><button class="btn" id="revise" ${st.busy || !sample ? 'disabled' : ''}>Ask AI to change it</button><span class="status" id="status2" role="status"></span></div>
    </div>
-   <div class="row pubrow"><button class="btn pri" id="publish" ${st.busy ? 'disabled' : ''}>${st.editing ? 'Save changes' : 'Publish to the program'}</button>${st.editing ? `<a class="btn ghost" href="#up-${esc(st.editing.sid)}">Cancel</a>` : '<button class="btn ghost" id="reset">Start over</button>'}<button class="btn ghost" id="todesign">Fine-tune in the session designer</button><span class="status" id="status3" role="status"></span></div>
+   ${visHTML('vis', st.priv)}
+   <div class="row pubrow"><button class="btn pri" id="publish" ${st.busy ? 'disabled' : ''}>${st.editing ? 'Save changes' : st.priv ? 'Save to my library' : 'Publish to the program'}</button>${st.editing ? `<a class="btn ghost" href="#up-${esc(st.editing.sid)}">Cancel</a>` : '<button class="btn ghost" id="reset">Start over</button>'}<button class="btn ghost" id="todesign">Fine-tune in the session designer</button><span class="status" id="status3" role="status"></span></div>
   </section>
   <h2 class="prevh">Preview</h2>
   <div id="preview">${A.sheetHTML(Object.assign({}, d, {id: 'preview', n: ''}), true)}</div>`;
@@ -317,6 +323,7 @@ function bind() {
     $('#eobj').oninput = e => { st.draft.objective = e.target.value.slice(0, 500); upd(); };
     $('#revise').onclick = () => revise();
     $('#publish').onclick = () => publish();
+    bindVis('vis', v => { st.priv = v; const b = $('#publish'); if (b && !st.editing) b.textContent = v ? 'Save to my library' : 'Publish to the program'; });
     const r = $('#reset'); if (r) r.onclick = () => { Object.assign(st, {files: [], images: [], text: '', draft: null}); render(); };
     const td = $('#todesign'); if (td) td.onclick = () => { G.designPreload = JSON.parse(JSON.stringify(st.draft)); Object.assign(st, {files: [], images: [], text: '', draft: null}); location.hash = 'design'; };
   }
@@ -389,10 +396,10 @@ async function publish() {
       files = [];
       for (const f of st.files) { try { const r = await assets.upload(f); files.push({id: r.id, url: r.url || '', name: f.name.slice(0, 80), type: r.contentType || f.type}); } catch (e) {} }
     }
-    setStatus('status3', 'Publishing…');
-    if (!ed) await db.doc('lib/' + uid).set({at: Date.now()});
-    await db.doc('lib/' + uid + '/s/' + sid).set({s: clean(st.draft), files, at: ed ? ed.at : Date.now(), edited: Date.now()});
-    Object.assign(st, {files: [], images: [], text: '', draft: null, editing: null, busy: false});
+    setStatus('status3', st.priv ? 'Saving…' : 'Publishing…');
+    if (!st.priv) await db.doc('lib/' + uid).set({at: Date.now()});
+    await db.doc(spath(uid, sid, st.priv)).set({s: clean(st.draft), files, at: ed ? ed.at : Date.now(), edited: Date.now()});
+    Object.assign(st, {priv: false, files: [], images: [], text: '', draft: null, editing: null, busy: false});
     location.hash = 'up-' + sid;
   } catch (e) { st.busy = false; $('#publish').disabled = false; setStatus('status3', 'Could not publish: ' + errText(e), true); }
 }
@@ -446,7 +453,7 @@ async function saveDg(s, k, dg) {
       blk.dg = dg || '';
       const copy = JSON.parse(JSON.stringify(s)); ['id', 'up', 'at', 'n'].forEach(x => delete copy[x]);
       A.rerender();
-      await db.doc('lib/' + s.up.uid + '/s/' + s.up.sid).set({s: clean(copy), files: s.up.files, at: s.at || Date.now(), edited: Date.now()});
+      await db.doc(spath(s.up.uid, s.up.sid, s.up.priv)).set({s: clean(copy), files: s.up.files, at: s.at || Date.now(), edited: Date.now()});
     } else {
       const cur = Object.assign({}, (G.ovr && G.ovr[s.id]) || {});
       if (dg) cur[k] = dg; else delete cur[k];
@@ -465,8 +472,10 @@ G.hooks.afterSession = async (s) => {
   const by = $('#upby'), fl = $('#upfiles'), act = $('#upact');
   if (fl) fl.innerHTML = s.up.files.map(f => `<a class="flink" href="${esc(f.url || '#')}" target="_blank" rel="noopener">View original: ${esc(f.name)}</a>`).join('');
   if (act && (s.up.uid === me || isOwner)) {
-    act.innerHTML = `<a class="btn" href="#design-up-${esc(s.up.sid)}">Edit</a><button class="btn ghost danger" id="del">Delete</button>`;
-    if (isOwner) {
+    act.innerHTML = `<a class="btn" href="#design-up-${esc(s.up.sid)}">Edit</a>${s.up.uid === me ? `<button class="btn ghost" id="vtog">${s.up.priv ? 'Make public' : 'Make private'}</button>` : ''}<button class="btn ghost danger" id="del">Delete</button>${s.up.priv ? '<span class="small">Private · only you can see this session.</span>' : ''}`;
+    const vt = $('#vtog');
+    if (vt) vt.onclick = async () => { vt.disabled = true; vt.textContent = 'Moving…'; try { await setVis(s, !s.up.priv); } catch (e) { vt.disabled = false; vt.textContent = s.up.priv ? 'Make public' : 'Make private'; alert0('Could not change it: ' + errText(e)); } };
+    if (isOwner && !s.up.priv) {
       const v = G.verified.has(s.up.uid);
       act.insertAdjacentHTML('beforeend', `<button class="btn ${v ? 'ghost' : 'pri'}" id="ver">${v ? 'Remove verified badge' : '✓ Verify this coach'}</button>`);
       $('#ver').onclick = async () => {
@@ -477,8 +486,8 @@ G.hooks.afterSession = async (s) => {
         } catch (e) { b.disabled = false; alert0('Could not change verification: ' + errText(e)); }
       };
     }
-    $('#del').onclick = () => confirmBox(`Delete "${s.title}" from the program for every coach? This can't be undone.`, async () => {
-      try { await db.doc('lib/' + s.up.uid + '/s/' + s.up.sid).delete(); location.hash = 'home'; }
+    $('#del').onclick = () => confirmBox(s.up.priv ? `Delete "${s.title}" from your library? This can't be undone.` : `Delete "${s.title}" from the program for every coach? This can't be undone.`, async () => {
+      try { await db.doc(spath(s.up.uid, s.up.sid, s.up.priv)).delete(); location.hash = s.up.priv ? 'library' : 'home'; }
       catch (e) { alert0('Could not delete: ' + errText(e)); }
     });
   }
@@ -552,6 +561,45 @@ function vCard(el) {
   el.querySelectorAll('[data-vrm]').forEach(b => b.onclick = async () => { b.disabled = true; try { await db.doc('ver/' + b.dataset.vrm).delete(); } catch (e) { b.disabled = false; } });
 }
 
+/* ---------- Public or private ---------- */
+function visHTML(id, priv) {
+  return `<fieldset class="vis" id="${id}"><legend>Who can see it</legend>
+   <label class="visopt"><input type="radio" name="${id}" value="pub" ${priv ? '' : 'checked'}><span><b>Public</b><small>Goes live in the program for every coach</small></span></label>
+   <label class="visopt"><input type="radio" name="${id}" value="priv" ${priv ? 'checked' : ''}><span><b>Private</b><small>Only in your library. Only you can see it</small></span></label></fieldset>`;
+}
+function bindVis(id, on) { document.querySelectorAll(`#${id} input`).forEach(r => r.onchange = () => on(r.value === 'priv')); }
+async function setVis(s, priv) {
+  if (s.up.uid !== me) throw new Error('Only the coach who made this session can change who sees it.');
+  if (!priv) await db.doc('lib/' + me).set({at: Date.now()});
+  await db.doc(spath(me, s.up.sid, priv)).set({s: clean(Object.assign({}, s)), files: s.up.files, at: s.at || Date.now(), edited: Date.now()});
+  await db.doc(spath(me, s.up.sid, !priv)).delete();
+}
+
+/* ---------- My library ---------- */
+let libF = 'all';
+function libView() {
+  const v = $('#view');
+  if (!ready) { v.innerHTML = msg('My library', 'Connecting…'); setTimeout(() => { if (location.hash === '#library') libView(); }, 400); return; }
+  if (!db || !me) { v.innerHTML = msg('My library', 'Sign in to keep your own library of sessions, public or private.', '<p><button class="btn pri" onclick="window.GKSignIn && GKSignIn()">Sign in or create an account</button></p>'); return; }
+  const pub = G.community.filter(x => x.up.uid === me), all = pub.concat(G.mine).sort((a, b) => (b.at || 0) - (a.at || 0));
+  const list = all.filter(x => libF === 'all' || (libF === 'priv') === !!x.up.priv);
+  const chip = (k, t, n) => `<button class="chip" data-lf="${k}" aria-pressed="${libF === k}">${t} <span class="small">${n}</span></button>`;
+  v.innerHTML = `<div class="wrap page up lib"><h1>My library</h1>
+   <p>Every session you've made. Public sessions are live in the program for every coach. Private ones stay here, and only you can see them. Switch any session either way at any time.</p>
+   <div class="row libtop"><a class="btn pri" href="#design-new">Design a session</a><a class="btn" href="#upload">Upload a session</a><a class="btn ghost" href="#design">My drafts</a></div>
+   <div class="filters">${chip('all', 'All', all.length)}${chip('pub', 'Public', pub.length)}${chip('priv', 'Private', G.mine.length)}</div>
+   ${list.length ? `<ul class="dzlist liblist">${list.map(s => `<li><a href="#${esc(s.id)}"><b>${esc(s.title)}</b><span>${s.up.priv ? '<em class="vtag priv">Private</em>' : '<em class="vtag">Public</em>'}${esc(A.topic(s.topic).name)} · ${esc(G.levels[s.level].name)} · ${s.fmt === 'one' ? '1-on-1' : 'Group'}</span></a><span class="libb"><a class="btn" href="#design-up-${esc(s.up.sid)}">Edit</a><button class="btn ghost" data-lv="${esc(s.up.sid)}">${s.up.priv ? 'Make public' : 'Make private'}</button></span></li>`).join('')}</ul>`
+     : `<p class="small">${all.length ? 'Nothing here with this filter.' : 'No sessions yet. Design or upload one and it lands here.'}</p>`}
+   <p class="status" id="libst" role="status"></p></div>`;
+  v.querySelectorAll('[data-lf]').forEach(b => b.onclick = () => { libF = b.dataset.lf; libView(); });
+  v.querySelectorAll('[data-lv]').forEach(b => b.onclick = async () => {
+    const s = findUp(b.dataset.lv); if (!s) return;
+    b.disabled = true; b.textContent = 'Moving…';
+    try { await setVis(s, !s.up.priv); } catch (e) { b.disabled = false; b.textContent = s.up.priv ? 'Make public' : 'Make private'; setStatus('libst', 'Could not change it: ' + errText(e), true); }
+  });
+}
+G.views.library = libView;
+
 /* ---------- Shared store API for the session designer ---------- */
 async function draftFromNotes(notes, prev) {
   const p = `You help a youth goalkeeper coach design a training session for a club goalkeeper program website. The coach typed rough notes. Turn them into a complete, practical session in the format below.
@@ -573,10 +621,13 @@ Also allowed: "warm": {"id": one of ${G.warmups.map(w => '"' + w.id + '"').join(
 window.GKStore = {
   get ready() { return ready; }, get db() { return db; }, get me() { return me; }, get isAdmin() { return isAdmin; }, get isOwner() { return isOwner; }, get canWrite() { return canWrite; }, get hasClaude() { return !!sample; },
   clean, dgs, errText, rid, draftFromNotes, vCard,
-  async publish(session, pub) {
+  visHTML, bindVis, findUp,
+  async publish(session, pub, priv) {
     const uid = pub ? pub.uid : me, sid = pub ? pub.sid : rid();
-    if (!pub) await db.doc('lib/' + uid).set({at: Date.now()});
-    await db.doc('lib/' + uid + '/s/' + sid).set({s: clean(session), files: pub ? pub.files : [], at: pub ? pub.at : Date.now(), edited: Date.now()});
+    priv = !!priv && uid === me;
+    if (!priv) await db.doc('lib/' + uid).set({at: Date.now()});
+    await db.doc(spath(uid, sid, priv)).set({s: clean(session), files: pub ? pub.files : [], at: pub ? pub.at : Date.now(), edited: Date.now()});
+    if (pub && !!pub.priv !== priv) await db.doc(spath(uid, sid, !!pub.priv)).delete();
     return sid;
   }
 };
