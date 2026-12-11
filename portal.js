@@ -152,6 +152,7 @@
         ${(() => {
           const all = [...cq.values()].flat().sort((a, b) => (b.at || 0) - (a.at || 0));
           if (!cqLoaded) return '<p class="small">Loading…</p>';
+          if (cqErr) return '<p class="small">Coach quizzes couldn\'t load right now. Try again later.</p>';
           if (!all.length) return `<p class="small">No coach quizzes yet.${uid && role !== 'keeper' ? ' Create the first one for your goalkeepers.' : ''}</p>`;
           return `<div class="qzgrid">${all.map(x => { const k = 'c-' + x.uid + '-' + x.id; return `<a class="qzcard" href="#cquiz-${esc(x.uid)}.${esc(x.id)}" style="--tc:${color(x.topic)}"><b>${esc(x.title)}</b><span>${esc(NAMES[x.topic] || '')} · ${x.qs.length} questions · by ${x.uid === uid ? 'you' : esc(x.by || 'a coach')}</span><em>${scoreTxt(k)}</em></a>`; }).join('')}</div>`;
         })()}</div>`;
@@ -341,7 +342,7 @@
   }
 
   /* Coach quizzes: quizzes/<uid>/q/<id>, read by everyone. */
-  const cq = new Map(), cqSubs = new Map(); let cqLoaded = false, cqTop = null;
+  const cq = new Map(), cqSubs = new Map(); let cqLoaded = false, cqTop = null, cqErr = false;
   function loadCQ() {
     if (cqTop || !S() || !S().db) return;
     cqTop = S().db.collection('quizzes').onSnapshot(sn => {
@@ -355,7 +356,7 @@
       const ids = sn.docs.map(d => d.id);
       function done() { if (ids.every(i => cq.has(i))) { cqLoaded = true; if (location.hash === '#quizzes') views.quizzes(); } }
       done();
-    }, () => { cqLoaded = true; });
+    }, () => { cqLoaded = true; cqErr = true; if (location.hash === '#quizzes') views.quizzes(); });
   }
 
   G.views = G.views || {};
