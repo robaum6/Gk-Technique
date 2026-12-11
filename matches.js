@@ -110,24 +110,77 @@
   }
 
   /* ---------- AI ---------- */
+  const SEG = 40 * 60;   // long YouTube videos are watched 40 minutes at a time (the AI can only take in so much at once)
+  // How long a YouTube video is, from YouTube's own player (null if it can't tell).
+  function ytLength(id) {
+    return new Promise(res => {
+      const done = v => { clearTimeout(to); try { pl && pl.destroy(); } catch (e) {} box.remove(); res(v > 0 ? v : null); };
+      const box = document.createElement('div'); box.style.cssText = 'position:fixed;left:-9999px;width:200px;height:120px'; const host = document.createElement('div'); box.appendChild(host); document.body.appendChild(box);
+      let pl = null; const to = setTimeout(() => done(null), 15000);
+      const make = () => { try { pl = new YT.Player(host, {videoId: id, host: 'https://www.youtube-nocookie.com', events: {onReady: e => done(e.target.getDuration()), onError: () => done(null)}}); } catch (e) { done(null); } };
+      if (window.YT && YT.Player) return make();
+      const prev = window.onYouTubeIframeAPIReady; window.onYouTubeIframeAPIReady = () => { prev && prev(); make(); };
+      if (!document.querySelector('script[src*="youtube.com/iframe_api"]')) { const sc = document.createElement('script'); sc.src = 'https://www.youtube.com/iframe_api'; sc.onerror = () => done(null); document.head.appendChild(sc); }
+    });
+  }
+  const parse = text => JSON.parse(text.replace(/^```(json)?/m, '').replace(/```\s*$/m, '').trim());
+  const cleanMoments = arr => (Array.isArray(arr) ? arr : []).slice(0, 300).map(m => ({v: Math.max(1, Math.min(4, parseInt(m.v, 10) || 1)), t: String(m.t || '0:00').slice(0, 8), type: TYPES[m.type] ? m.type : 'positioning', result: RES[m.result] ? m.result : 'ok', note: String(m.note || '').slice(0, 400)}));
+  const byCount = (lists, n) => { const c = new Map(); lists.flat().forEach(x => { const k = String(x).trim(); if (k) c.set(k, (c.get(k) || 0) + 1); }); return [...c.entries()].sort((a, b) => b[1] - a[1]).slice(0, n).map(e => e[0]); };
+
   const running = {};
   async function analyse(id, doc) {
     if (running[id]) return;
     running[id] = true;
     const say = t => { const el = $('#mrlive'); if (el && location.hash === '#match-' + id) el.textContent = t; };
+    const busy = n => say('Google\'s video AI is busy. Trying again (' + n + ' of 3)…');
     try {
       const note = [doc.keeper && `The goalkeeper's name is ${doc.keeper}.`, doc.kit && `The goalkeeper to review wears: ${doc.kit}.`, doc.focus && `Focus: ${doc.focus}.`].filter(Boolean).join(' ');
-      const src = doc.yt ? {url: doc.yt, mode: 'match'} : {storage: doc.videos.map(v => v.url), mode: 'match'};
-      say('AI is watching the match. This can take a few minutes for long videos…');
-      const text = await window.GKVideo(src, note, t => say('AI is watching the match and logging moments… (' + (t.match(/"t"\s*:/g) || []).length + ' so far)'), n => say('Google\'s video AI is busy. Trying again (' + n + ' of 3)…'));
-      const j = JSON.parse(text.replace(/^```(json)?/m, '').replace(/```\s*$/m, '').trim());
-      const moments = (Array.isArray(j.moments) ? j.moments : []).slice(0, 300).map(m => ({v: Math.max(1, Math.min(4, parseInt(m.v, 10) || 1)), t: String(m.t || '0:00').slice(0, 8), type: TYPES[m.type] ? m.type : 'positioning', result: RES[m.result] ? m.result : 'ok', note: String(m.note || '').slice(0, 400)}))
-        .sort((a, b) => a.v - b.v || secs(a.t) - secs(b.t));
-      const out = Object.assign({}, doc, {status: 'done', summary: String(j.summary || '').slice(0, 800), strengths: (j.strengths || []).slice(0, 5).map(x => String(x).slice(0, 200)),
-        workOn: (j.workOn || []).slice(0, 5).map(x => String(x).slice(0, 200)), topics: (j.topics || []).filter(t => TOPICS[t]).slice(0, 4), moments, error: ''});
+      let parts = [];
+      if (doc.yt) {
+        // Split long videos up front. Parts already finished (doc.partial) are kept if the analysis is resumed.
+        let len = doc.len || null;
+        if (!len) { say('Checking how long the video is…'); len = await ytLength(ytId(doc.yt)); if (len) doc.len = Math.round(len); }
+        if (len && len > SEG + 300) for (let s0 = 0; s0 < len; s0 += SEG) parts.push({start: Math.max(0, s0 - 15), end: Math.min(Math.ceil(len), s0 + SEG)});
+      }
+      const run1 = async (seg, label) => {
+        const src = doc.yt ? Object.assign({url: doc.yt, mode: 'match'}, seg ? {seg} : {}) : {storage: doc.videos.map(v => v.url), mode: 'match'};
+        return parse(await window.GKVideo(src, note, t => say(label + ' (' + (t.match(/"t"\s*:/g) || []).length + ' moments so far)'), busy));
+      };
+      let results;
+      if (!parts.length) {
+        say('AI is watching the match. This can take a few minutes for long videos…');
+        try { results = [await run1(null, 'AI is watching the match and logging moments…')]; }
+        catch (e) {
+          // Too long after all: work out the length from Google's answer and split it.
+          const m = /TOO_LONG (\d+)/.exec((e && e.message) || '');
+          if (!doc.yt || !m) throw e;
+          const len = Math.ceil(+m[1] / 95 * 1.03); doc.len = len;
+          for (let s0 = 0; s0 < len; s0 += SEG) parts.push({start: Math.max(0, s0 - 15), end: Math.min(len, s0 + SEG)});
+        }
+      }
+      if (parts.length) {
+        const key = JSON.stringify(parts), prev = doc.partial && doc.partial.key === key ? doc.partial.done : [];
+        results = prev.slice();
+        for (let k = results.length; k < parts.length; k++) {
+          const lab = `Long video: watching part ${k + 1} of ${parts.length} (${mmss(parts[k].start)}–${mmss(parts[k].end)})…`;
+          say(lab);
+          results.push(await run1(parts[k], lab));
+          doc.partial = {key, done: results};
+          try { await col().doc(id).set(Object.assign({}, doc, {status: 'analysing'})); } catch (e) {}
+        }
+      }
+      // Combine the parts: every moment (minus repeats where parts overlap), the most common strengths, work-ons and topics.
+      let moments = cleanMoments(results.flatMap(j => j.moments || [])).sort((a, b) => a.v - b.v || secs(a.t) - secs(b.t));
+      moments = moments.filter((m, i) => !moments.slice(0, i).some(o => o.v === m.v && o.type === m.type && Math.abs(secs(o.t) - secs(m.t)) <= 5));
+      let summary = results.map(j => String(j.summary || '').trim()).filter(Boolean).join(' ');
+      if (summary.length > 800) summary = summary.slice(0, 800).replace(/[^.!?]*$/, '') || summary.slice(0, 800);
+      const out = Object.assign({}, doc, {status: 'done', summary, strengths: byCount(results.map(j => (j.strengths || []).slice(0, 5)), 5).map(x => x.slice(0, 200)),
+        workOn: byCount(results.map(j => (j.workOn || []).slice(0, 5)), 5).map(x => x.slice(0, 200)), topics: byCount(results.map(j => (j.topics || []).filter(t => TOPICS[t])), 4), moments, error: ''});
+      delete out.partial;
       await col().doc(id).set(out);
     } catch (e) {
-      const msg = e instanceof SyntaxError ? 'The AI\'s answer could not be read. Try again.' : S().errText(e);
+      let msg = e instanceof SyntaxError ? 'The AI\'s answer could not be read. Try again.' : S().errText(e);
+      if (/TOO_LONG/.test(msg)) msg = 'This video is too long for the AI to watch in one go. Upload the match as separate halves instead (up to 4 videos).';
       try { await col().doc(id).set(Object.assign({}, doc, {status: 'error', error: msg})); } catch (x) {}
     }
     running[id] = false;
@@ -197,7 +250,7 @@
       cur.moments.push({v: +(($('#mav') || {}).value || (v ? +(v.dataset.k || 0) + 1 : 1)), t, type: $('#matype').value, result: $('#mares').value, note: $('#manote').value.trim().slice(0, 400)});
       cur.moments.sort((a, b) => a.v - b.v || secs(a.t) - secs(b.t)); save(); review(id);
     };
-    const again = () => { cur.status = 'analysing'; col().doc(id).set(cur).then(() => { review(id); analyse(id, cur); }); };
+    const again = () => { if (cur.status === 'done') delete cur.partial; cur.status = 'analysing'; col().doc(id).set(cur).then(() => { review(id); analyse(id, cur); }); };
     const re = $('#mrre'); if (re) re.onclick = () => { if (re.dataset.sure !== '1') { re.dataset.sure = '1'; re.textContent = 'Replace the current moments? Click again'; return; } again(); };
     const rt = $('#mrretry'); if (rt) rt.onclick = again;
     const del = $('#mrdel');
