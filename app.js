@@ -302,13 +302,14 @@ function route(keep) {
   const s0 = findS(h);
   const oneH = h === 'one' || h.startsWith('one-topic-');
   if (oneH || (s0 && isOne(s0))) G.newFmt = 'one'; else if (h === 'home' || h === 'group' || h.startsWith('topic-') || s0) G.newFmt = '';
-  const sec = h === 'principles' || h === 'key' || h === 'upload' || h === 'tactics' || h === 'account' || h === 'library' || h === 'favorites' ? h : h === 'coaches' || h.startsWith('coach-') ? 'coaches' : oneH ? 'one' : h.startsWith('design') ? 'design' : s0 && isOne(s0) ? 'one' : h === 'home' ? 'home' : 'group';
+  const sec = h === 'principles' || h === 'key' || h === 'upload' || h === 'tactics' || h === 'account' || h === 'library' || h === 'favorites' ? h : h === 'matches' || h.startsWith('match-') ? 'matches' : h === 'coaches' || h.startsWith('coach-') ? 'coaches' : oneH ? 'one' : h.startsWith('design') ? 'design' : s0 && isOne(s0) ? 'one' : h === 'home' ? 'home' : 'group';
   document.querySelectorAll('nav.views a').forEach(a => a.setAttribute('aria-current', a.getAttribute('href') === '#' + sec ? 'page' : 'false'));
   const s = findS(h);
   if (s) session(s);
   else if (h === 'library' && G.views && G.views.library) G.views.library();
   else if (h === 'account' && G.views && G.views.account) G.views.account();
   else if (h === 'favorites' && G.views && G.views.favorites) G.views.favorites();
+  else if ((h === 'matches' || h.startsWith('match-')) && G.views && G.views.matches) G.views.matches(h);
   else if ((h === 'coaches' || h.startsWith('coach-')) && G.views && G.views.coaches) G.views.coaches(h); else if (h === 'principles') principles(); else if (h === 'key') key();
   else if (h === 'upload') { location.replace('#design'); return; }
   else if (h.startsWith('edit-') && G.views && G.views.upload) G.views.upload(h.startsWith('edit-') ? h.slice(5) : null);

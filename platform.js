@@ -5,7 +5,7 @@
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithRedirect, getRedirectResult, sendEmailVerification, reload as reloadUser, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, updateProfile, signOut, deleteUser} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import {getFirestore, doc as fdoc, collection as fcol, setDoc, deleteDoc, getDoc, getDocs, onSnapshot as fsnap} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
-import {getStorage, ref as sref, uploadBytes, getDownloadURL, listAll, deleteObject} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js';
+import {getStorage, ref as sref, uploadBytes, uploadBytesResumable, getDownloadURL, listAll, deleteObject} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js';
 
 const C = window.GK_CONFIG || {};
 // Google sign-in runs through this site's own address (netlify.toml forwards /__/auth/ to Firebase), so it works
@@ -83,7 +83,17 @@ const assets = {
     const r = sref(storage, `uploads/${current.uid}/${id}-${safe}`);
     await uploadBytes(r, file, {contentType: file.type || 'application/octet-stream'});
     return {id, url: await getDownloadURL(r), contentType: file.type};
-  }
+  },
+  // Same as upload, with a progress callback (0 to 1) for big files such as match videos.
+  async uploadWithProgress(file, onProgress) {
+    if (!current) throw new Error('Sign in to upload files.');
+    const id = rid() + rid(), safe = (file.name || 'file').replace(/[^\w.\-]+/g, '_').slice(-60);
+    const r = sref(storage, `uploads/${current.uid}/${id}-${safe}`);
+    await new Promise((res, rej) => { const t = uploadBytesResumable(r, file, {contentType: file.type || 'application/octet-stream'}); t.on('state_changed', sn => onProgress && onProgress(sn.bytesTransferred / (sn.totalBytes || 1)), rej, res); });
+    return {id, url: await getDownloadURL(r), contentType: file.type};
+  },
+  // Delete one of this coach's own uploads by its download link.
+  async remove(url) { if (!current || !url) return; try { await deleteObject(sref(storage, url)); } catch (e) {} }
 };
 
 /* ---------- AI drafting (through the site's own function, which holds the API key) ---------- */
@@ -141,7 +151,7 @@ async function watchOnce(url, note, onText, attempt) {
   const token = await current.getIdToken();
   const res = await fetch(C.videoEndpoint || '/api/video', {
     method: 'POST', headers: {'content-type': 'application/json', authorization: 'Bearer ' + token},
-    body: JSON.stringify(Object.assign(Array.isArray(url) ? {files: url} : typeof url === 'object' ? {file: url} : {url}, {note: note || '', attempt: Math.min(attempt, 2)}))
+    body: JSON.stringify(Object.assign(Array.isArray(url) ? {files: url} : typeof url === 'string' ? {url} : url.uri ? {file: url} : Object.assign({}, url), {note: note || '', attempt: Math.min(attempt, 2)}))
   });
   if (!res.ok || !res.body) { let m = ''; try { m = (await res.json()).error; } catch (e) {} throw new Error(m || 'Building from a video is not available right now.'); }
   const reader = res.body.getReader(), dec = new TextDecoder();
@@ -232,13 +242,13 @@ window.GKAuth = {
     const u = current.uid, rows = async p => { try { return (await getDocs(fcol(fs, p))).docs.map(d => Object.assign({id: d.id}, d.data())); } catch (e) { return []; } };
     return {exported: new Date().toISOString(), account: {name: current.displayName || '', email: current.email || '', signIn: (current.providerData[0] || {}).providerId || ''},
       publicSessions: await rows('lib/' + u + '/s'), privateSessions: await rows('priv/' + u + '/s'),
-      drafts: (await rows('data/users/' + u)).filter(d => d.id !== 'lists'), tacticsBoards: await rows('data/users/' + u + '/lists/boards'), favorites: await rows('data/users/' + u + '/lists/favs')};
+      drafts: (await rows('data/users/' + u)).filter(d => d.id !== 'lists'), tacticsBoards: await rows('data/users/' + u + '/lists/boards'), favorites: await rows('data/users/' + u + '/lists/favs'), matchReviews: await rows('data/users/' + u + '/lists/matches')};
   },
   // Deletes the coach's sessions, drafts, boards, uploads and profile, then the sign-in account itself.
   deleteAccount: async () => {
     if (!current) throw new Error('Sign in first.');
     const u = current.uid, wipe = async p => { try { for (const d of (await getDocs(fcol(fs, p))).docs) await deleteDoc(d.ref); } catch (e) {} };
-    await wipe('lib/' + u + '/s'); await wipe('priv/' + u + '/s'); await wipe('data/users/' + u + '/lists/boards'); await wipe('data/users/' + u + '/lists/favs'); await wipe('data/users/' + u);
+    await wipe('lib/' + u + '/s'); await wipe('priv/' + u + '/s'); await wipe('data/users/' + u + '/lists/boards'); await wipe('data/users/' + u + '/lists/favs'); await wipe('data/users/' + u + '/lists/matches'); await wipe('data/users/' + u);
     for (const p of ['lib/' + u, 'req/' + u, 'profiles/' + u, 'users/' + u]) { try { await deleteDoc(fdoc(fs, p)); } catch (e) {} }
     try { const all = await listAll(sref(storage, 'uploads/' + u)); for (const it of all.items) { try { await deleteObject(it); } catch (e) {} } } catch (e) {}
     try { localStorage.removeItem('gkCoachName'); } catch (e) {}
