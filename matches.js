@@ -37,10 +37,10 @@
 
   /* ---------- list + new review ---------- */
   function view(h) {
-    if (!listen()) { $('#view').innerHTML = '<div class="wrap page"><h1>Match reviews</h1><p>Loading…</p></div>'; setTimeout(() => view(h), 400); return; }
-    if (!uid) { $('#view').innerHTML = `<div class="wrap page up"><h1>Match reviews</h1><p>Sign in to review match footage with AI, for your goalkeepers or your own games.</p><p><button class="btn pri" onclick="window.GKSignIn && GKSignIn()">Sign in or create an account</button></p></div>`; return; }
+    if (!listen()) { $('#view').innerHTML = '<div class="wrap page"><h1>Match analysis</h1><p>Loading…</p></div>'; setTimeout(() => view(h), 400); return; }
+    if (!uid) { $('#view').innerHTML = `<div class="wrap page up"><h1>Match analysis</h1><p>Sign in to review match footage with AI, for your goalkeepers or your own games.</p><p><button class="btn pri" onclick="window.GKSignIn && GKSignIn()">Sign in or create an account</button></p></div>`; return; }
     if (h.startsWith('match-')) return review(h.slice(6));
-    $('#view').innerHTML = `<section class="hero compact"><div class="wrap"><h1>Match reviews</h1>
+    $('#view').innerHTML = `<section class="hero compact"><div class="wrap"><h1>Match analysis</h1>
       <p>Add match footage and AI logs every goalkeeper action with a timestamp: saves, goals, crosses, 1v1s and distribution. Jump to each moment, correct anything, and get the training topics that fit. Only you can see your reviews.</p></div></section>
       <div class="wrap up mrpage">
       <section class="upcard"><h2>New match review</h2>
@@ -152,7 +152,7 @@
     const sug = (cur.topics || []).map(t => { const ss = A().ALL().filter(s => s.topic === t && !s.concept).slice(0, 2); return `<div class="mrsug"><a class="chip" href="#topic-${t}">${esc(TOPICS[t])} →</a>${ss.length ? `<div class="slist">${ss.map(s => A().card(s, true)).join('')}</div>` : ''}</div>`; }).join('');
     $('#view').innerHTML = `<section class="hero compact"><div class="wrap"><h1>${esc(cur.title || 'Match')}</h1>
       <span class="mrmeta">${esc([cur.date, cur.keeper, cur.kit].filter(Boolean).join(' · '))}</span></div></section>
-      <div class="wrap up mrpage"><p class="mrback"><a href="#matches">← All match reviews</a></p>
+      <div class="wrap up mrpage"><p class="mrback"><a href="#matches">← All match analyses</a></p>
       ${busy ? `<section class="upcard"><h2>Analysing…</h2><p id="mrlive">${cur.status === 'uploading' ? 'Saving the videos…' : 'AI is watching the match. This can take a few minutes for long videos. You can leave this page; come back to see the result.'}</p></section>` : ''}
       ${cur.status === 'error' ? `<section class="upcard"><h2>That didn't work</h2><p class="bad">${esc(cur.error || 'Something went wrong.')}</p><p><button class="btn pri" id="mrretry">Try again</button></p></section>` : ''}
       <div class="mrtop">${player}

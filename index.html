@@ -124,7 +124,7 @@ nav.views a[aria-current=page]{background:#ffffff1f;color:#fff}
 </style>
 <header><div class="wrap top">
 <a class="brand" href="#home"><span class="crests"><img src="logo.png" alt="GK Technique logo" width="75" height="42"></span><span class="bt"><b>GK Technique</b><small>Goalkeeper training sessions</small></span></a>
-<nav class="views" aria-label="Sections"><a href="#home">Home</a><a href="#group">Group sessions</a><a href="#one">1-on-1</a><a href="#tactics">Tactics board</a><a href="#coaches">Coaches</a><a href="#principles">Principles</a><a href="#key">Diagram key</a><a href="#design" class="upnav">Design a session</a></nav>
+<nav class="views" aria-label="Sections"><a href="#home">Home</a><a href="#group">Group sessions</a><a href="#one">1-on-1</a><a href="#tactics">Tactics board</a><a href="#matches">Match analysis</a><a href="#coaches">Coaches</a><a href="#principles">Principles</a><a href="#key">Diagram key</a><a href="#design" class="upnav">Design a session</a></nav>
 </div></header>
 
 <style>
@@ -445,6 +445,7 @@ nav.views a.upnav.dsn[aria-current=page]{background:#ffb703;color:#0e2240}
 .cpedit{display:flex;flex-direction:column;gap:8px}.cpphoto{display:flex;gap:14px;align-items:center;margin-bottom:6px}.cpedit input,.cpedit textarea{width:100%;box-sizing:border-box}
 .cpspec{border:0;padding:0;margin:4px 0;display:flex;flex-wrap:wrap;gap:6px 16px}.cpspec label{display:flex;gap:6px;align-items:center}.cpspec input{width:18px!important;height:18px;min-height:0}
 @media(max-width:600px){.cpage{flex-direction:column;align-items:flex-start}.cprof .kv{grid-template-columns:1fr}.cprof .kv dd{margin-bottom:8px}}
+@media(max-width:480px){nav.views{gap:2px!important}nav.views a{padding:6px 8px!important;font-size:14px!important;min-height:40px!important}nav.views .acct .acctbtn{min-height:36px;padding:4px 12px}}
 </style>
 <footer>Goalkeeper session plans by topic and level. Adjust distances and service to suit your group.</footer>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
