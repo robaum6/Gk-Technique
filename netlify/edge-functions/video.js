@@ -132,7 +132,13 @@ export default async (request) => {
   const id = file ? null : youtubeId(body.url || '');
   if (!file && !id) return json(400, 'That does not look like a YouTube link. For Instagram, TikTok or Facebook, save the video to your phone and upload it instead.');
   const note = (typeof body.note === 'string' ? body.note.slice(0, 1000) : '') + (files.length > 1 ? `\n(There are ${files.length} videos, in order. Treat them as parts of one session and keep the drills in that order.)` : '');
-  let mediaParts = file && !stored.length ? files.map(f => ({file_data: {mime_type: String(f.mime || 'video/mp4'), file_uri: f.uri}})) : [{file_data: {file_uri: 'https://www.youtube.com/watch?v=' + id}}];
+  // Long YouTube matches are watched in parts: seg = {start, end} in seconds.
+  const seg = id && isMatch && body.seg && Number.isFinite(+body.seg.start) && Number.isFinite(+body.seg.end) && +body.seg.end > +body.seg.start
+    ? {start: Math.max(0, Math.floor(+body.seg.start)), end: Math.min(6 * 3600, Math.ceil(+body.seg.end))} : null;
+  let mediaParts = file && !stored.length ? files.map(f => ({file_data: {mime_type: String(f.mime || 'video/mp4'), file_uri: f.uri}}))
+    : [Object.assign({file_data: {file_uri: 'https://www.youtube.com/watch?v=' + id}}, seg ? {video_metadata: {start_offset: seg.start + 's', end_offset: seg.end + 's'}} : {})];
+  const mmss = n => Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0');
+  const segNote = seg ? `\nIMPORTANT: you are only watching the part of the video from ${mmss(seg.start)} to ${mmss(seg.end)}. Give every timestamp as its position in the FULL video (between ${mmss(seg.start)} and ${mmss(seg.end)}), and base the summary, strengths and things to work on only on this part.` : '';
 
   // 3. Ask Gemini to watch it, streaming so long videos don't time out.
   // Netlify needs the response to start within 40 seconds, but Gemini can take longer to watch a video.
@@ -171,7 +177,7 @@ export default async (request) => {
             method: 'POST',
             headers: {'content-type': 'application/json', 'x-goog-api-key': key},
             body: JSON.stringify({
-              contents: [{parts: [...mediaParts.map(m => Object.assign({}, m, meta ? {video_metadata: {fps: 2}} : {})), {text: isMatch ? MATCH_PROMPT(note.trim(), mediaParts.length) : PROMPT(note.trim())}]}],
+              contents: [{parts: [...mediaParts.map(m => Object.assign({}, m, meta ? {video_metadata: {fps: 2}} : {})), {text: isMatch ? MATCH_PROMPT(note.trim(), mediaParts.length) + segNote : PROMPT(note.trim())}]}],
               generationConfig: isMatch ? {temperature: 0.2, maxOutputTokens: 12000, responseMimeType: 'application/json', mediaResolution: 'MEDIA_RESOLUTION_LOW'} : {temperature: 0.3, maxOutputTokens: 6000}
             })
           });
@@ -187,6 +193,8 @@ export default async (request) => {
           if (r.status === 400 && meta && /fps|video_metadata|videoMetadata/i.test(m)) { meta = false; k--; continue; }
           if (r.status === 400 && /private|unlisted|not available|could not|unsupported/i.test(m)) return fail('The AI could not open that video. It only works with public YouTube videos.');
           if (r.status === 401 || r.status === 403) return fail('The Gemini key on Netlify was refused: ' + m);
+          // Too long to watch in one go: tell the page how long it is so it can split it into parts.
+          if (r.status === 400 && /token count exceeds/i.test(m)) return fail('TOO_LONG ' + ((m.match(/input token count:?\s*(\d+)/i) || [])[1] || '') + ' ' + m);
           // 404: that model is not available on this key; 429/500/503: busy. Either way try the next model.
           if (![404, 429, 500, 503].includes(r.status)) return fail(m || 'The video AI failed (' + r.status + '). Try again.');
         }
