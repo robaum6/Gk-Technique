@@ -38,14 +38,13 @@
       ['When is a collapse dive used?', ['For balls far away in the top corner', 'For low balls close to your body', 'For crosses', 'For back passes'], 1, 'Collapse your legs to get down quickly to a ball close to you.'],
       ['Which direction should you dive?', ['Backward toward the goal', 'Forward or across, attacking the ball', 'Straight up', 'Away from the ball'], 1, 'Diving backward gives the ball more time and space. Attack it.'],
       ['Why keep your arms extended toward the ball?', ['To look bigger', 'To avoid landing on your elbows and lose the ball', 'It makes you faster on the ground', 'It doesn\'t matter'], 1, 'Landing on your elbows jars the ball loose and can hurt.'],
-      ['You dive and only parry the ball. What next?', ['Lie still', 'Get up quickly, ready for the rebound', 'Celebrate', 'Look at the referee'], 1, 'Recovering fast is part of the dive. The second save often matters most.'],
-      ['Diving in training is safest on…', ['Concrete', 'Soft grass or mats', 'Gravel', 'Artificial turf only'], 1, 'Learn and repeat diving technique on soft surfaces to protect your body.']
+      ['You dive and only parry the ball. What next?', ['Lie still', 'Get up quickly, ready for the rebound', 'Celebrate', 'Look at the referee'], 1, 'Recovering fast is part of the dive. The second save often matters most.']
     ],
     ov: [
       ['An attacker breaks through with the ball under control. What is your first aim?', ['Run at them as fast as possible', 'Close the angle and make yourself big', 'Stay on your line', 'Shout at defenders'], 1, 'Narrow the angle and make the goal look small. Make the attacker decide.'],
       ['When is the best time to move forward quickly?', ['While the ball is away from the attacker\'s feet', 'As they shoot', 'After they shoot', 'Never'], 0, 'Move when the ball is away from their foot, and be set as they touch it.'],
       ['The attacker takes a heavy touch. What should you do?', ['Back off', 'Attack the ball and smother it', 'Wait to see what happens', 'Dive at their feet early'], 1, 'A loose touch is your chance to win the ball before they reach it.'],
-      ['What is a block (spread) save?', ['A punch', 'Making your body big with arms and legs spread to block a close shot', 'Catching with one hand', 'A dive backward'], 1, 'Up close you have no time to dive. Spread big to cover as much of the goal as possible.'],
+      ['What is a spread save?', ['A punch', 'Making your body big with arms and legs spread to stop a close shot', 'Catching with one hand', 'A dive backward'], 1, 'Up close you have no time to dive. Spread big to cover as much of the goal as possible.'],
       ['When you smother the ball, what leads?', ['Your head', 'Your feet', 'Your hands, with your body behind the ball', 'Your knees'], 2, 'Lead with your hands to the ball and protect your head and body.'],
       ['Why stay on your feet as long as possible in a 1v1?', ['To save energy', 'Going down early lets the attacker go round you or chip you', 'You are not allowed to dive', 'For a better view of the crowd'], 1, 'Going down early commits you. Stay up and make them decide first.'],
       ['The attacker has control and teammates are recovering. What can you do?', ['Rush out immediately', 'Delay: stay patient and buy time for your defenders', 'Turn around', 'Go back to your line'], 1, 'Delaying gives defenders time to get back and makes the attacker\'s choice harder.'],
@@ -342,9 +341,10 @@
   }
 
   /* Coach quizzes: quizzes/<uid>/q/<id>, read by everyone. */
-  const cq = new Map(), cqSubs = new Map(); let cqLoaded = false, cqTop = null, cqErr = false;
+  const cq = new Map(), cqSubs = new Map(); let cqLoaded = false, cqTop = null, cqErr = false, cqWait = null;
   function loadCQ() {
-    if (cqTop || !S() || !S().db) return;
+    if (cqTop || cqWait) return;
+    if (!S() || !S().ready || !S().db) { cqWait = setTimeout(() => { cqWait = null; loadCQ(); }, 300); return; }   // the database connects a moment after the page loads
     cqTop = S().db.collection('quizzes').onSnapshot(sn => {
       sn.docs.forEach(d => {
         if (cqSubs.has(d.id)) return;
