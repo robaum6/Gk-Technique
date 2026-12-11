@@ -35,7 +35,7 @@
     return Object.values(by).map(c => {
       const p = G.profiles[c.uid] || null;
       const topics = [...new Set(c.sessions.map(s => s.topic))];
-      return Object.assign(c, {p, name: (p && p.name) || c.author || 'Coach', topics: p && p.spec && p.spec.length ? p.spec : topics, ver: G.verified && G.verified.has(c.uid)});
+      return Object.assign(c, {p, name: (p && p.name) || c.author || 'Coach', topics, ver: G.verified && G.verified.has(c.uid)});
     }).sort((a, b) => (b.ver - a.ver) || (!!b.p - !!a.p) || (b.sessions.length - a.sessions.length) || a.name.localeCompare(b.name));
   }
   const tname = k => { try { return A().topic(k).name; } catch (e) { return k; } };
@@ -77,7 +77,6 @@
       <div class="wrap">
       ${c.p ? `<div class="cprof">${p.bio ? `<p class="cbio">${esc(p.bio).replace(/\n/g, '<br>')}</p>` : ''}
         ${facts.length ? `<dl class="kv">${facts.map(f => `<dt>${f[0]}</dt><dd>${esc(f[1])}</dd>`).join('')}</dl>` : ''}
-        ${c.topics.length ? `<p class="ctop">${c.topics.map(k => `<span class="pill">${esc(tname(k))}</span>`).join('')}</p>` : ''}
         ${links.length ? `<p class="clinks">${links.map(l => `<a class="btn ghost" href="${esc(l[1])}" target="_blank" rel="noopener nofollow">${l[0]} ↗</a>`).join('')}</p>` : ''}</div>` : ''}
       <h2>Public sessions</h2>
       ${c.sessions.length ? `<div class="slist">${c.sessions.sort((a, b) => (b.at || 0) - (a.at || 0)).map(s => A().card(s, true)).join('')}</div>` : '<p class="small">No public sessions yet.</p>'}

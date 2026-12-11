@@ -113,7 +113,6 @@
         ${f('cpyrs', 'Years coaching', p.yrs)}
         ${f('cpages', 'Ages coached', p.ages, '<span class="small">e.g. U10–U18, college</span>')}
         <label class="stack" for="cpbio"><b>About you</b><span class="small">Up to 1,000 characters.</span></label><textarea id="cpbio" rows="5" maxlength="1000">${esc(p.bio || '')}</textarea>
-        <fieldset class="cpspec"><legend><b>Specialties</b></legend>${TOPICS.map(([k, n]) => `<label><input type="checkbox" value="${k}" ${(p.spec || []).includes(k) ? 'checked' : ''}> ${n}</label>`).join('')}</fieldset>
         ${f('cpweb', 'Website', p.web, '<span class="small">Full link starting with https://</span>')}
         ${f('cpig', 'Instagram', p.ig, '<span class="small">Link to your profile, starting with https://</span>')}
         ${f('cpyt', 'YouTube', p.yt, '<span class="small">Link starting with https://</span>')}
@@ -139,7 +138,7 @@
       try {
         const val = id => $('#' + id).value.trim().slice(0, 120);
         const doc = {on: true, name: (u.displayName || '').slice(0, 80) || 'Coach', photo, club: val('cpclub'), role: val('cprole'), loc: val('cploc'), lic: val('cplic'), yrs: val('cpyrs').slice(0, 20), ages: val('cpages'),
-          bio: $('#cpbio').value.trim().slice(0, 1000), spec: [...document.querySelectorAll('.cpspec input:checked')].map(i => i.value).slice(0, 6), web: link('cpweb'), ig: link('cpig'), yt: link('cpyt'), at: Date.now()};
+          bio: $('#cpbio').value.trim().slice(0, 1000), web: link('cpweb'), ig: link('cpig'), yt: link('cpyt'), at: Date.now()};
         await st.db.doc('profiles/' + u.uid).set(doc);
         said('cpst', has ? 'Saved.' : 'Profile created.');
         if (!has) profileBox(u, 'Profile created. You\'re now on the Coaches page with your profile.');
