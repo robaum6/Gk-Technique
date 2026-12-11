@@ -177,9 +177,17 @@ function overlay({X, Y, z}) {
     if (it.k === 'L' || it.k === 'Z') {
       o += `<line x1="${X(it.x)}" y1="${Y(it.y)}" x2="${X(it.x2)}" y2="${Y(it.y2)}" stroke="${on ? '#ffb703' : 'transparent'}" stroke-width="${12 * z}" stroke-opacity="${on ? .5 : 0}" data-hit="i${i}" style="pointer-events:stroke"/>`;
     } else {
-      const vr = 'KSAD'.includes(it.k) ? 9.9 * z : it.k === 'G' ? 46 : it.k === 'N' ? 26 : 7 * z;
-      if (on) o += `<circle cx="${X(it.x)}" cy="${Y(it.y)}" r="${vr}" fill="none" stroke="#ffb703" stroke-width="${1.1 * z}" stroke-dasharray="${2.2 * z} ${1.8 * z}" pointer-events="none"/>`;
-      o += `<circle cx="${X(it.x)}" cy="${Y(it.y)}" r="${Math.max(r * 10, 11 * z)}" fill="transparent" data-hit="i${i}"/>`;
+      if (it.k === 'G' || it.k === 'N') {
+        // Goals: the tap/drag area is the goal itself (frame and net), not a big circle around it.
+        const gw = it.k === 'G' ? 8 : 4, gd = it.k === 'G' ? 2 : 1.2, pad = 0.35;
+        const g = `transform="translate(${X(it.x)} ${Y(it.y)}) rotate(${+it.a || 0})"`;
+        if (on) o += `<rect ${g} x="${X(-gw / 2 - pad)}" y="${Y(-gd - pad)}" width="${X(gw + 2 * pad)}" height="${Y(gd + 2 * pad)}" fill="none" stroke="#ffb703" stroke-width="${1.1 * z}" stroke-dasharray="${2.2 * z} ${1.8 * z}" pointer-events="none"/>`;
+        o += `<rect ${g} x="${X(-gw / 2 - pad)}" y="${Y(-gd - pad)}" width="${X(gw + 2 * pad)}" height="${Y(gd + 2 * pad)}" fill="transparent" data-hit="i${i}"/>`;
+      } else {
+        const vr = 'KSAD'.includes(it.k) ? 9.9 * z : 7 * z;
+        if (on) o += `<circle cx="${X(it.x)}" cy="${Y(it.y)}" r="${vr}" fill="none" stroke="#ffb703" stroke-width="${1.1 * z}" stroke-dasharray="${2.2 * z} ${1.8 * z}" pointer-events="none"/>`;
+        o += `<circle cx="${X(it.x)}" cy="${Y(it.y)}" r="${Math.max(r * 10, 11 * z)}" fill="transparent" data-hit="i${i}"/>`;
+      }
     }
   });
   if (ed.pend) o += `<circle cx="${X(ed.pend.x)}" cy="${Y(ed.pend.y)}" r="${4 * z}" fill="#ffb703"/>`;
