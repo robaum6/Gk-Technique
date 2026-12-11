@@ -49,6 +49,8 @@
           <label class="stack" for="mrd"><b>Date</b><input id="mrd" type="date" value="${new Date().toISOString().slice(0, 10)}"></label>
           <label class="stack" for="mrk"><b>Goalkeeper</b><input id="mrk" maxlength="60" placeholder="Keeper's name" value="${window.GKRole && GKRole.get() === 'keeper' ? esc((window.GKAuth && GKAuth.user && GKAuth.user.displayName) || '') : ''}"></label>
           <label class="stack" for="mrc"><b>Keeper's kit</b><input id="mrc" maxlength="60" placeholder="e.g. green shirt, black shorts"></label>
+          <label class="stack" for="mro"><b>Other team's keeper wears</b><input id="mro" maxlength="60" placeholder="Optional, e.g. yellow shirt"></label>
+          <label class="stack" for="mrs"><b>First half, our keeper defends the goal on the</b><select id="mrs"><option value="">Not sure</option><option value="left">Left of the screen</option><option value="right">Right of the screen</option></select></label>
         </div>
         <label class="stack" for="mry"><b>Match video</b><span class="small">A YouTube link (public), or upload up to 4 videos below, e.g. first and second half.</span></label>
         <input id="mry" type="url" inputmode="url" placeholder="Paste a YouTube link">
@@ -88,7 +90,7 @@
       if (yt && !ytId(yt)) { st.textContent = 'That is not a YouTube link. For other sites, save the video and upload it.'; st.classList.add('bad'); return; }
       if (!yt && !picks.length) { st.textContent = 'Add a YouTube link or upload the match videos first.'; st.classList.add('bad'); return; }
       b.disabled = true;
-      const doc = {title: $('#mrt').value.trim() || 'Match', date: $('#mrd').value, keeper: $('#mrk').value.trim(), kit: $('#mrc').value.trim(), focus: $('#mrn').value.trim(), status: 'uploading', at: Date.now(), moments: []};
+      const doc = {title: $('#mrt').value.trim() || 'Match', date: $('#mrd').value, keeper: $('#mrk').value.trim(), kit: $('#mrc').value.trim(), other: $('#mro').value.trim(), side: $('#mrs').value, focus: $('#mrn').value.trim(), status: 'uploading', at: Date.now(), moments: []};
       const id = Math.random().toString(36).slice(2, 10);
       try {
         await col().doc(id).set(doc);
@@ -124,7 +126,7 @@
     });
   }
   const parse = text => JSON.parse(text.replace(/^```(json)?/m, '').replace(/```\s*$/m, '').trim());
-  const cleanMoments = arr => (Array.isArray(arr) ? arr : []).slice(0, 300).map(m => ({v: Math.max(1, Math.min(4, parseInt(m.v, 10) || 1)), t: String(m.t || '0:00').slice(0, 8), type: TYPES[m.type] ? m.type : 'positioning', result: RES[m.result] ? m.result : 'ok', note: String(m.note || '').slice(0, 400)}));
+  const cleanMoments = arr => (Array.isArray(arr) ? arr : []).slice(0, 300).map(m => ({v: Math.max(1, Math.min(4, parseInt(m.v, 10) || 1)), t: String(m.t || '0:00').slice(0, 8), type: TYPES[m.type] ? m.type : 'positioning', result: RES[m.result] ? m.result : 'ok', note: String(m.note || '').slice(0, 400), chk: m.sure === false}));
   const byCount = (lists, n) => { const c = new Map(); lists.flat().forEach(x => { const k = String(x).trim(); if (k) c.set(k, (c.get(k) || 0) + 1); }); return [...c.entries()].sort((a, b) => b[1] - a[1]).slice(0, n).map(e => e[0]); };
 
   const running = {};
@@ -134,8 +136,9 @@
     const say = t => { const el = $('#mrlive'); if (el && location.hash === '#match-' + id) el.textContent = t; };
     const busy = n => say('Google\'s video AI is busy. Trying again (' + n + ' of 3)…');
     try {
-      const note = [doc.keeper && `The goalkeeper's name is ${doc.keeper}.`, doc.kit && `The goalkeeper to review wears: ${doc.kit}.`, doc.focus && `Focus: ${doc.focus}.`].filter(Boolean).join(' ');
-      let parts = [];
+      const note = [doc.keeper && `The goalkeeper's name is ${doc.keeper}.`, doc.kit && `The goalkeeper to review wears: ${doc.kit}.`, doc.other && `The OTHER team's goalkeeper (ignore them) wears: ${doc.other}.`,
+        doc.side && `In the first half, the goalkeeper to review defends the goal on the ${doc.side} of the screen (so the ${doc.side === 'left' ? 'right' : 'left'} goal in the second half).`, doc.focus && `Focus: ${doc.focus}.`].filter(Boolean).join(' ');
+      let parts = [], gFiles = null;
       if (doc.yt) {
         // Split long videos up front. Parts already finished (doc.partial) are kept if the analysis is resumed.
         let len = doc.len || null;
@@ -143,7 +146,7 @@
         if (len && len > SEG + 300) for (let s0 = 0; s0 < len; s0 += SEG) parts.push({start: Math.max(0, s0 - 15), end: Math.min(Math.ceil(len), s0 + SEG)});
       }
       const run1 = async (seg, label) => {
-        const src = doc.yt ? Object.assign({url: doc.yt, mode: 'match'}, seg ? {seg} : {}) : {storage: doc.videos.map(v => v.url), mode: 'match'};
+        const src = doc.yt ? Object.assign({url: doc.yt, mode: 'match'}, seg ? {seg} : {}) : {storage: doc.videos.map(v => v.url), mode: 'match', onFiles: f => { gFiles = f; }};
         return parse(await window.GKVideo(src, note, t => say(label + ' (' + (t.match(/"t"\s*:/g) || []).length + ' moments so far)'), busy));
       };
       let results;
@@ -177,6 +180,43 @@
       const out = Object.assign({}, doc, {status: 'done', summary, strengths: byCount(results.map(j => (j.strengths || []).slice(0, 5)), 5).map(x => x.slice(0, 200)),
         workOn: byCount(results.map(j => (j.workOn || []).slice(0, 5)), 5).map(x => x.slice(0, 200)), topics: byCount(results.map(j => (j.topics || []).filter(t => TOPICS[t])), 4), moments, error: ''});
       delete out.partial;
+      out.keeperSeen = String((results.find(j => j.keeper) || {}).keeper || '').slice(0, 200);
+      // Close check: re-watch about 25 seconds around each moment at a higher frame rate, to confirm it's our keeper and pin the exact second.
+      if (moments.length && (doc.yt || gFiles)) {
+        const B = 8, batches = [];
+        for (let i = 0; i < moments.length; i += B) batches.push(moments.slice(i, i + B));
+        let checked = 0, one = false;
+        const check = async (group, bi) => {
+          const windows = group.map(m => ({v: m.v, s: Math.max(0, secs(m.t) - 12), e: secs(m.t) + 12, t: m.t, type: m.type, note: m.note}));
+          const src = doc.yt ? {url: doc.yt, mode: 'verify', windows} : {files: gFiles, mode: 'verify', windows};
+          const j = parse(await window.GKVideo(src, note, null, busy));
+          (j.checks || []).forEach(c => {
+            const m = group[(parseInt(c.i, 10) || 0) - 1]; if (!m) return;
+            const w = windows[group.indexOf(m)], t = secs(c.t);
+            if (c.ours === 'no') { m.drop = true; return; }
+            m.chk = c.ours !== 'yes';
+            if (c.t && t >= w.s - 2 && t <= w.e + 2) m.t = mmss(t);
+            if (TYPES[c.type]) m.type = c.type;
+            if (RES[c.result]) m.result = c.result;
+            if (c.note) m.note = String(c.note).slice(0, 400);
+            m.ok = true;
+          });
+        };
+        for (let bi = 0; bi < batches.length; bi++) {
+          say(`Checking each moment closely: ${Math.min(moments.length, (bi + 1) * B)} of ${moments.length}…`);
+          try {
+            if (one) { for (const m of batches[bi]) { try { await check([m], bi); } catch (e) {} } }
+            else await check(batches[bi], bi);
+            checked++;
+          } catch (e) {
+            if (/ONE_AT_A_TIME/.test(e.message || '')) { one = true; bi--; continue; }   // Google wants one clip per request
+            // A failed batch keeps its moments as they were; the rest still get checked.
+          }
+        }
+        const dropped = moments.filter(m => m.drop).length;
+        out.moments = moments.filter(m => !m.drop).map(({drop, ok, ...m}) => m).sort((a, b) => a.v - b.v || secs(a.t) - secs(b.t));
+        out.checked = {batches: checked, of: batches.length, dropped};
+      }
       await col().doc(id).set(out);
     } catch (e) {
       let msg = e instanceof SyntaxError ? 'The AI\'s answer could not be read. Try again.' : S().errText(e);
@@ -214,9 +254,10 @@
         ${(cur.strengths || []).length ? `<h3>Strengths</h3><ul>${cur.strengths.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
         ${(cur.workOn || []).length ? `<h3>Work on</h3><ul>${cur.workOn.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</section>` : ''}</div>
       ${cur.status === 'done' ? `<section class="upcard"><h2>Moments <span class="small">${ms.length}</span></h2>
+        ${cur.checked ? `<p class="small">Each moment was re-watched closely to confirm it's your keeper and the exact time${cur.checked.dropped ? `; ${cur.checked.dropped} belonging to the other keeper ${cur.checked.dropped === 1 ? 'was' : 'were'} removed` : ''}${cur.checked.batches < cur.checked.of ? ` (${cur.checked.of - cur.checked.batches} group${cur.checked.of - cur.checked.batches === 1 ? '' : 's'} couldn't be checked)` : ''}. Moments marked <em class="mrchk">Check</em> need a look.</p>` : ''}${cur.keeperSeen ? `<p class="small">AI followed: ${esc(cur.keeperSeen)}</p>` : ''}
         <div class="filters mrf">${FILTERS.map(([k, l]) => `<button class="chip" data-mf="${k}" aria-pressed="${filt === k}">${l} <span class="small">${cnt(x => inFilter(x, k))}</span></button>`).join('')}</div>
         <ul class="mrmoments">${ms.map((x, k) => inFilter(x, filt) ? `<li class="r-${x.result}"><button class="mrtime" data-go="${k}" aria-label="Play from ${esc(x.t)}">▶ ${esc(x.t)}${vids.length > 1 ? ' · V' + x.v : ''}</button>
-          <span class="mrbody"><span class="mrhead"><b>${esc(TYPES[x.type])}</b><select data-res="${k}" aria-label="Rating">${Object.entries(RES).map(([v, l]) => `<option value="${v}" ${x.result === v ? 'selected' : ''}>${l}</option>`).join('')}</select></span>
+          <span class="mrbody"><span class="mrhead"><b>${esc(TYPES[x.type])}</b>${x.chk ? '<em class="mrchk" title="The AI wasn\'t sure this is your keeper">Check</em>' : ''}<select data-res="${k}" aria-label="Rating">${Object.entries(RES).map(([v, l]) => `<option value="${v}" ${x.result === v ? 'selected' : ''}>${l}</option>`).join('')}</select></span>
           <textarea data-note="${k}" rows="2" aria-label="Note">${esc(x.note)}</textarea></span><button class="ib" data-del="${k}" aria-label="Delete moment">×</button></li>` : '').join('')}</ul>
         <details class="mradd"><summary>+ Add a moment the AI missed</summary><div class="rowf">
           <input id="mat" placeholder="Time, e.g. 23:15" style="max-width:130px">${vids.length > 1 ? `<select id="mav">${vids.map((v, k) => `<option value="${k + 1}">Video ${k + 1}</option>`).join('')}</select>` : ''}
@@ -238,7 +279,7 @@
       ($('.mrplay') || document.body).scrollIntoView({block: 'start', behavior: 'smooth'});
     };
     document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => go(cur.moments[+b.dataset.go]));
-    document.querySelectorAll('[data-res]').forEach(s => s.onchange = () => { cur.moments[+s.dataset.res].result = s.value; s.closest('li').className = 'r-' + s.value; save(); });
+    document.querySelectorAll('[data-res]').forEach(s => s.onchange = () => { cur.moments[+s.dataset.res].result = s.value; s.closest('li').className = 'r-' + s.value; delete cur.moments[+s.dataset.res].chk; const tag = s.closest('li').querySelector('.mrchk'); if (tag) tag.remove(); save(); });
     document.querySelectorAll('[data-note]').forEach(t => t.oninput = () => { cur.moments[+t.dataset.note].note = t.value.slice(0, 400); save(); });
     document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { cur.moments.splice(+b.dataset.del, 1); save(); review(id); });
     document.querySelectorAll('[data-mf]').forEach(b => b.onclick = () => { filt = b.dataset.mf; review(id); });

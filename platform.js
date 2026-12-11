@@ -167,6 +167,7 @@ async function watchOnce(url, note, onText, attempt) {
       if (!line) continue;
       let ev; try { ev = JSON.parse(line.slice(5)); } catch (e) { continue; }
       if (ev.error) throw new Error(ev.error.message || 'The video AI failed.');
+      if (ev.gkFiles) { if (url && typeof url.onFiles === 'function') url.onFiles(ev.gkFiles); continue; }
       const c = ev.candidates && ev.candidates[0];
       if (!c) continue;
       for (const p of (c.content && c.content.parts) || []) if (typeof p.text === 'string') { text += p.text; onText && onText(text); }
