@@ -19,10 +19,10 @@
       const h = location.hash.slice(1);
       const ae = document.activeElement; if ((h === 'coaches' || h.startsWith('coach-')) && !(ae && ae.closest && ae.closest('.coachidx input'))) view(h);
     }, () => {});
-    // Every account on the site; goalkeeper accounts are left out.
+    // Every account confirmed as a coach. Goalkeepers never appear; an older account appears once it's confirmed as a coach on its next visit.
     usub = st.db.collection('users').onSnapshot(snap => {
       const m = {};
-      snap.docs.forEach(d => { const v = d.data(); if (v && v.role !== 'keeper' && typeof v.name === 'string' && v.name.trim()) m[d.id] = v.name.trim(); });
+      snap.docs.forEach(d => { const v = d.data(); if (v && v.role === 'coach' && typeof v.name === 'string' && v.name.trim()) m[d.id] = v.name.trim(); });
       accounts = m;
       const h = location.hash.slice(1);
       const ae = document.activeElement; if ((h === 'coaches' || h.startsWith('coach-')) && !(ae && ae.closest && ae.closest('.coachidx input'))) view(h);
