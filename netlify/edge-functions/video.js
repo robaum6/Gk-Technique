@@ -43,6 +43,37 @@ Be specific about distances and positions, and say "about" where you are estimat
 If the video does not show goalkeeper training at all, reply with only: NOT_GK
 ${note ? `\nThe coach adds: <<<${note}>>>` : ''}`;
 
+// Match review: the AI logs every goalkeeper action with a timestamp and rates it, as JSON.
+const MATCH_PROMPT = (note, n) => `You are an experienced goalkeeper coach reviewing match footage of one goalkeeper.${n > 1 ? ` There are ${n} videos, in order (for example first half then second half); give each moment the number of the video it is in.` : ''}
+List every action by the goalkeeper you can see, in time order: shots saved, caught or parried, goals conceded, crosses (claimed, punched or missed), 1v1s, distribution (throws, passes, goal kicks, kicks from hand), and clear positioning, starting-position or communication moments.
+For each, give the timestamp in that video as M:SS, the type, a result rating and one short coaching note in plain words (what happened and what was good or should change).
+Then sum up the goalkeeper's performance: 2-4 strengths, 2-4 things to work on, and which training topics fit best.
+Be honest and specific. Only include what you can actually see; if the keeper is off screen, don't guess.
+Reply with JSON only, exactly this shape:
+{"summary": "2-3 sentences", "strengths": ["..."], "workOn": ["..."], "topics": ["one or more of: fw (footwork & handling), ss (shot stopping), dv (diving), ov (1v1s), cb (cutbacks), cr (crosses)"],
+ "moments": [{"v": 1, "t": "12:34", "type": "save|catch|parry|goal|cross|1v1|distribution|positioning|communication", "result": "good|ok|poor", "note": "..."}]}
+${note ? `\nThe coach adds: <<<${note}>>>` : ''}`;
+
+// Copy one of the coach's own uploaded videos from Firebase Storage to Google, in pieces, without it passing through the browser again.
+async function fromStorage(url, key, G) {
+  const head = await fetch(url, {headers: {Range: 'bytes=0-0'}});
+  const total = Number(((head.headers.get('content-range') || '').split('/')[1]) || 0), mime = (head.headers.get('content-type') || 'video/mp4').split(';')[0];
+  try { await head.body?.cancel(); } catch (e) {}
+  if (!total) throw new Error('Could not open the uploaded video.');
+  const st = await fetch(G + '/upload/v1beta/files', {method: 'POST', headers: {'x-goog-api-key': key, 'X-Goog-Upload-Protocol': 'resumable', 'X-Goog-Upload-Command': 'start',
+    'X-Goog-Upload-Header-Content-Length': String(total), 'X-Goog-Upload-Header-Content-Type': mime, 'content-type': 'application/json'}, body: JSON.stringify({file: {display_name: 'gk-match-' + Date.now()}})});
+  const up = st.headers.get('x-goog-upload-url'), g = parseInt(st.headers.get('x-goog-upload-chunk-granularity'), 10) || 262144;
+  if (!st.ok || !up) throw new Error('Could not send the video to the AI.');
+  const CH = g * Math.max(1, Math.ceil(8 * 1024 * 1024 / g));
+  for (let off = 0; off < total; off += CH) {
+    const end = Math.min(total, off + CH), last = end >= total;
+    const part = await (await fetch(url, {headers: {Range: `bytes=${off}-${end - 1}`}})).arrayBuffer();
+    const r = await fetch(up, {method: 'POST', headers: {'Content-Length': String(part.byteLength), 'X-Goog-Upload-Offset': String(off), 'X-Goog-Upload-Command': last ? 'upload, finalize' : 'upload'}, body: part});
+    if (!r.ok) throw new Error('Sending the video to the AI failed (' + r.status + ').');
+    if (last) { const f = (await r.json()).file || {}; return {name: f.name, uri: f.uri, mime: f.mimeType || mime}; }
+  }
+}
+
 export default async (request) => {
   if (request.method !== 'POST') return json(405, 'Use POST.');
   const key = Netlify.env.get('GEMINI_API_KEY'), fbKey = Netlify.env.get('FIREBASE_API_KEY');
@@ -55,6 +86,7 @@ export default async (request) => {
     method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({idToken: token})
   });
   if (!who.ok) return json(401, 'Your sign-in has expired. Sign in again.');
+  let uid = ''; try { uid = ((await who.json()).users || [])[0].localId || ''; } catch (e) {}
 
   const step = new URL(request.url).searchParams.get('step');
   const G = 'https://generativelanguage.googleapis.com';
@@ -92,11 +124,15 @@ export default async (request) => {
   try { body = await request.json(); } catch (e) { return json(400, 'Bad request.'); }
   const okFile = f => f && typeof f.uri === 'string' && f.uri.startsWith(G + '/') && /^files\/[\w-]+$/.test(f.name || '');
   const files = (Array.isArray(body.files) ? body.files : body.file ? [body.file] : []).filter(okFile).slice(0, 4);
-  const file = files[0] || null;
+  // Match videos the coach already saved to the site: only their own uploads are accepted.
+  const mine = u => typeof u === 'string' && uid && u.startsWith('https://firebasestorage.googleapis.com/') && decodeURIComponent(u).includes('/o/uploads/' + uid + '/');
+  const stored = (Array.isArray(body.storage) ? body.storage : []).filter(mine).slice(0, 4);
+  const isMatch = body.mode === 'match';
+  const file = files[0] || (stored.length ? {pending: true} : null);
   const id = file ? null : youtubeId(body.url || '');
   if (!file && !id) return json(400, 'That does not look like a YouTube link. For Instagram, TikTok or Facebook, save the video to your phone and upload it instead.');
   const note = (typeof body.note === 'string' ? body.note.slice(0, 1000) : '') + (files.length > 1 ? `\n(There are ${files.length} videos, in order. Treat them as parts of one session and keep the drills in that order.)` : '');
-  const mediaParts = file ? files.map(f => ({file_data: {mime_type: String(f.mime || 'video/mp4'), file_uri: f.uri}})) : [{file_data: {file_uri: 'https://www.youtube.com/watch?v=' + id}}];
+  let mediaParts = file && !stored.length ? files.map(f => ({file_data: {mime_type: String(f.mime || 'video/mp4'), file_uri: f.uri}})) : [{file_data: {file_uri: 'https://www.youtube.com/watch?v=' + id}}];
 
   // 3. Ask Gemini to watch it, streaming so long videos don't time out.
   // Netlify needs the response to start within 40 seconds, but Gemini can take longer to watch a video.
@@ -114,6 +150,11 @@ export default async (request) => {
       send(': started\n\n');
       try {
         // An uploaded video needs a moment on Google's side before it can be watched.
+        // Bring stored match videos across to Google first (can take a minute for big files).
+        if (stored.length) {
+          for (const [k, u] of stored.entries()) { send(': copying video ' + (k + 1) + '\n\n'); files.push(await fromStorage(u, key, G)); }
+          mediaParts = files.map(f => ({file_data: {mime_type: String(f.mime || 'video/mp4'), file_uri: f.uri}}));
+        }
         for (const [k, f] of files.entries()) {
           for (let n = 0; n < 60; n++) {
             const r = await fetch(G + '/v1beta/' + f.name, {headers: {'x-goog-api-key': key}});
@@ -130,8 +171,8 @@ export default async (request) => {
             method: 'POST',
             headers: {'content-type': 'application/json', 'x-goog-api-key': key},
             body: JSON.stringify({
-              contents: [{parts: [...mediaParts.map(m => Object.assign({}, m, meta ? {video_metadata: {fps: 2}} : {})), {text: PROMPT(note.trim())}]}],
-              generationConfig: {temperature: 0.3, maxOutputTokens: 6000}
+              contents: [{parts: [...mediaParts.map(m => Object.assign({}, m, meta ? {video_metadata: {fps: 2}} : {})), {text: isMatch ? MATCH_PROMPT(note.trim(), mediaParts.length) : PROMPT(note.trim())}]}],
+              generationConfig: isMatch ? {temperature: 0.2, maxOutputTokens: 12000, responseMimeType: 'application/json', mediaResolution: 'MEDIA_RESOLUTION_LOW'} : {temperature: 0.3, maxOutputTokens: 6000}
             })
           });
           if (r.ok && r.body) {
