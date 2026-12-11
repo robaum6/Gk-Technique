@@ -319,7 +319,7 @@ function blockHTML(b, path, i, isGame, kind) {
     <div class="plab">Coaching points</div>${cps}<button class="btn ghost sm" data-act="addi" data-p="${path}.cp">+ Add coaching point</button>
    </div><div class="dzdg"><div class="dg">${A.diagram(b.dg || 'G', 'dz' + path).svg}</div><button class="btn" data-act="draw" data-p="${path}">${b.dg && b.dg !== 'G' ? 'Edit diagram' : 'Draw diagram'}</button>
     <div class="dzclip">${b.vid && b.vid.url ? `<video src="${esc(b.vid.url)}" controls playsinline preload="metadata"></video><button class="btn ghost sm" data-act="rmvid" data-p="${path}">Remove video</button>`
-      : `<label class="btn ghost sm">+ Add a video clip<input type="file" accept="video/*" class="dzvidin" data-vp="${path}" hidden></label><span class="small">30 seconds to 3 minutes, up to 250 MB.</span>`}<span class="status" data-vst="${path}" role="status"></span></div></div></div>
+      : `<label class="btn ghost sm">+ Add a video clip<input type="file" accept="video/*" class="dzvidin" data-vp="${path}" hidden></label><span class="small">5 seconds to 3 minutes, up to 250 MB.</span>`}<span class="status" data-vst="${path}" role="status"></span></div></div></div>
   </div>`;
 }
 function editor() {
@@ -433,7 +433,7 @@ function bindEditor() {
     say('Checking the length…');
     const dur = await new Promise(res => { const el = document.createElement('video'); el.preload = 'metadata'; el.onloadedmetadata = () => { res(el.duration); URL.revokeObjectURL(el.src); }; el.onerror = () => res(NaN); el.src = URL.createObjectURL(file); });
     if (!isFinite(dur)) return say('Could not read that video. Try an MP4 file.', true);
-    if (dur < 29.5) return say(`That clip is ${Math.round(dur)} seconds. Clips need to be at least 30 seconds.`, true);
+    if (dur < 4.5) return say(`That clip is ${Math.round(dur * 10) / 10} seconds. Clips need to be at least 5 seconds.`, true);
     if (dur > 181) return say(`That clip is ${Math.floor(dur / 60)}:${String(Math.round(dur % 60)).padStart(2, '0')}. Clips can be up to 3 minutes.`, true);
     say('Uploading… this can take a minute on a phone connection. Keep this page open.');
     inp.disabled = true;
