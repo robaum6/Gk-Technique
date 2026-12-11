@@ -241,6 +241,12 @@ function bindSheet(s) {
   const fb = $('#favbtn'); if (fb) fb.onclick = () => window.GKFavs && window.GKFavs.toggle(s.id);
   document.querySelectorAll('[data-go]').forEach(a => a.onclick = e => { e.preventDefault(); document.getElementById(a.dataset.go)?.scrollIntoView({behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth'}); });
   const pb = $('#pdfbtn'); if (pb) pb.onclick = () => savePDF(s);
+  // A clip this browser can't show (e.g. an iPhone HEVC video on Windows) plays sound over a black picture: say so.
+  document.querySelectorAll('.clip video').forEach(v => {
+    const note = () => { if (v.dataset.warned) return; v.dataset.warned = '1'; const p = document.createElement('span'); p.className = 'clipwarn'; p.textContent = 'This browser can\'t show this clip (iPhone HEVC format). Try it on a phone, or ask the coach to re-upload it.'; v.after(p); };
+    v.addEventListener('error', note);
+    v.addEventListener('loadeddata', () => { if (!v.videoWidth) note(); });
+  });
   if (s.up && G.hooks && G.hooks.afterSession) G.hooks.afterSession(s);
   if (G.hooks && G.hooks.afterSheet) G.hooks.afterSheet(s);
 }

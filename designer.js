@@ -303,6 +303,52 @@ function landing() {
   });
 }
 
+/* ---------- Video clips that play everywhere ---------- */
+const HEVC_TIP = 'This clip is in the iPhone HEVC format, which most computers show as a black screen. Add it from your iPhone or iPad instead (it converts there automatically), or set iPhone Settings → Camera → Formats → Most Compatible and record again.';
+// HEVC videos (iPhone's default) name their codec "hvc1" or "hev1" in the file's header boxes.
+async function isHEVC(file) {
+  if (/hevc|h265/i.test(file.type)) return true;
+  const CH = 8 * 1024 * 1024;
+  for (let off = 0; off < file.size; off += CH - 3) {
+    const b = new Uint8Array(await file.slice(off, Math.min(file.size, off + CH)).arrayBuffer());
+    for (let i = 0; i < b.length - 3; i++) if (b[i] === 0x68 && ((b[i + 1] === 0x76 && b[i + 2] === 0x63 && b[i + 3] === 0x31) || (b[i + 1] === 0x65 && b[i + 2] === 0x76 && b[i + 3] === 0x31))) return true;
+  }
+  return false;
+}
+const recType = () => typeof MediaRecorder === 'undefined' ? '' : ['video/mp4;codecs=avc1.42E01F,mp4a.40.2', 'video/mp4;codecs=avc1', 'video/mp4'].find(t => MediaRecorder.isTypeSupported(t)) || '';
+// Converting means playing the clip, so it only works where this browser can show HEVC itself (iPhone, iPad, Mac Safari).
+const canConvert = () => !!recType() && !!document.createElement('video').canPlayType('video/mp4; codecs="hvc1"');
+// Re-record the clip as H.264 by playing it onto a canvas (takes about as long as the clip).
+async function toH264(file, dur, onProgress) {
+  const url = URL.createObjectURL(file), v = document.createElement('video');
+  v.src = url; v.playsInline = true; v.preload = 'auto';
+  await new Promise((res, rej) => { v.onloadeddata = res; v.onerror = () => rej(new Error('Could not read that video.')); });
+  const k = Math.min(1, 1280 / Math.max(v.videoWidth, v.videoHeight)), cv = document.createElement('canvas');
+  cv.width = Math.round(v.videoWidth * k / 2) * 2; cv.height = Math.round(v.videoHeight * k / 2) * 2;
+  const g = cv.getContext('2d'), stream = cv.captureStream(30);
+  let ac = null;
+  try {   // keep the sound if the browser allows it; the clip is still converted without it otherwise
+    ac = new (window.AudioContext || window.webkitAudioContext)();
+    const dst = ac.createMediaStreamDestination(); ac.createMediaElementSource(v).connect(dst);
+    dst.stream.getAudioTracks().forEach(t => stream.addTrack(t));
+  } catch (e) { ac = null; }
+  const rec = new MediaRecorder(stream, {mimeType: recType(), videoBitsPerSecond: 4e6}), parts = [];
+  rec.ondataavailable = e => { if (e.data && e.data.size) parts.push(e.data); };
+  const done = new Promise(res => { rec.onstop = res; });
+  const draw = () => { g.drawImage(v, 0, 0, cv.width, cv.height); onProgress && onProgress(Math.min(1, v.currentTime / (dur || v.duration || 1))); if (!v.ended && !v.paused) requestAnimationFrame(draw); };
+  rec.start(1000);
+  try { if (ac) await ac.resume(); await v.play(); }
+  catch (e) { v.muted = true; await v.play(); }   // some phones only allow silent playback here
+  draw();
+  await new Promise(res => { if (v.ended) res(); else v.onended = res; });
+  g.drawImage(v, 0, 0, cv.width, cv.height);
+  rec.stop(); await done;
+  URL.revokeObjectURL(url); if (ac) ac.close();
+  const blob = new Blob(parts, {type: 'video/mp4'});
+  if (!blob.size) throw new Error('Could not convert that clip. Try recording with Camera → Formats → Most Compatible.');
+  return new File([blob], file.name.replace(/\.\w+$/, '') + '.mp4', {type: 'video/mp4'});
+}
+
 /* ---------- editor ---------- */
 function blockHTML(b, path, i, isGame, kind) {
   const isEnd = kind === 'end';
@@ -432,13 +478,20 @@ function bindEditor() {
     if (file.size > 250 * 1024 * 1024) return say('That video is over 250 MB. Trim it or record at 720p, then try again.', true);
     say('Checking the length…');
     const dur = await new Promise(res => { const el = document.createElement('video'); el.preload = 'metadata'; el.onloadedmetadata = () => { res(el.duration); URL.revokeObjectURL(el.src); }; el.onerror = () => res(NaN); el.src = URL.createObjectURL(file); });
-    if (!isFinite(dur)) return say('Could not read that video. Try an MP4 file.', true);
+    if (!isFinite(dur)) return say(await isHEVC(file) ? HEVC_TIP : 'Could not read that video. Try an MP4 file.', true);
     if (dur < 4.5) return say(`That clip is ${Math.round(dur * 10) / 10} seconds. Clips need to be at least 5 seconds.`, true);
     if (dur > 181) return say(`That clip is ${Math.floor(dur / 60)}:${String(Math.round(dur % 60)).padStart(2, '0')}. Clips can be up to 3 minutes.`, true);
-    say('Uploading… this can take a minute on a phone connection. Keep this page open.');
     inp.disabled = true;
     try {
-      const assets = await window.claude.use('assets'), r = await assets.upload(file);
+      // iPhones record in HEVC, which most computers can't show (black picture). Convert those to H.264 first.
+      let up = file;
+      if (await isHEVC(file)) {
+        if (!canConvert()) { inp.disabled = false; return say(HEVC_TIP, true); }
+        say('Converting so it plays on every device… 0%. Keep this page open.');
+        up = await toH264(file, dur, p => say('Converting so it plays on every device… ' + Math.round(p * 100) + '%. Keep this page open.'));
+      }
+      say('Uploading… this can take a minute on a phone connection. Keep this page open.');
+      const assets = await window.claude.use('assets'), r = await assets.upload(up);
       const bk = get(D.s, path); bk.vid = {url: r.url, dur: Math.round(dur), name: file.name.slice(0, 120)};
       scheduleSave(); const y = scrollY; editor(); scrollTo(0, y);
     } catch (er) { inp.disabled = false; say('Upload failed: ' + S().errText(er), true); }
