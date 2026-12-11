@@ -44,15 +44,29 @@ If the video does not show goalkeeper training at all, reply with only: NOT_GK
 ${note ? `\nThe coach adds: <<<${note}>>>` : ''}`;
 
 // Match review: the AI logs every goalkeeper action with a timestamp and rates it, as JSON.
-const MATCH_PROMPT = (note, n) => `You are an experienced goalkeeper coach reviewing match footage of one goalkeeper.${n > 1 ? ` There are ${n} videos, in order (for example first half then second half); give each moment the number of the video it is in.` : ''}
-List every action by the goalkeeper you can see, in time order: shots saved, caught or parried, goals conceded, crosses (claimed, punched or missed), 1v1s, distribution (throws, passes, goal kicks, kicks from hand), and clear positioning, starting-position or communication moments.
-For each, give the timestamp in that video as M:SS, the type, a result rating and one short coaching note in plain words (what happened and what was good or should change).
+const MATCH_PROMPT = (note, n) => `You are an experienced goalkeeper coach reviewing match footage of ONE goalkeeper.${n > 1 ? ` There are ${n} videos, in order (for example first half then second half); give each moment the number of the video it is in.` : ''}
+STEP 1, find the right goalkeeper. Use the kit described below, which goal they defend, and the other goalkeeper's kit. Teams swap ends at half-time, so the keeper you review defends the other goal after the break. Ignore the other team's goalkeeper completely. In "keeper", say in a few words how you recognised them.
+STEP 2, log every action by THAT goalkeeper, in time order: shots saved, caught or parried, goals conceded, crosses (claimed, punched or missed), 1v1s, distribution (throws, passes, goal kicks, kicks from hand), and clear positioning, starting-position or communication moments.
+TIMESTAMPS: give the moment the keeper acts on the ball (the save, catch, punch, throw or kick; for a goal, the moment the shot is struck), as M:SS in that video (H:MM:SS past an hour). Not when the attack starts. Be exact to the second.
+For each, give the type, a result rating, one short coaching note in plain words (what happened and what was good or should change), and "sure": false if you can't clearly see it is this goalkeeper.
 Then sum up the goalkeeper's performance: 2-4 strengths, 2-4 things to work on, and which training topics fit best.
 Be honest and specific. Only include what you can actually see; if the keeper is off screen, don't guess.
 Reply with JSON only, exactly this shape:
-{"summary": "2-3 sentences", "strengths": ["..."], "workOn": ["..."], "topics": ["one or more of: fw (footwork & handling), ss (shot stopping), dv (diving), ov (1v1s), cb (cutbacks), cr (crosses)"],
- "moments": [{"v": 1, "t": "12:34", "type": "save|catch|parry|goal|cross|1v1|distribution|positioning|communication", "result": "good|ok|poor", "note": "..."}]}
+{"keeper": "how you recognised them", "summary": "2-3 sentences", "strengths": ["..."], "workOn": ["..."], "topics": ["one or more of: fw (footwork & handling), ss (shot stopping), dv (diving), ov (1v1s), cb (cutbacks), cr (crosses)"],
+ "moments": [{"v": 1, "t": "12:34", "type": "save|catch|parry|goal|cross|1v1|distribution|positioning|communication", "result": "good|ok|poor", "note": "...", "sure": true}]}
 ${note ? `\nThe coach adds: <<<${note}>>>` : ''}`;
+
+// Second pass: short clips around each logged moment, watched closely, to confirm the keeper and the exact second.
+const hms = n => { n = Math.max(0, Math.round(n)); const h = Math.floor(n / 3600), m = Math.floor(n % 3600 / 60), s = n % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0'); };
+const VERIFY_PROMPT = (note, w) => `You are an experienced goalkeeper coach checking moments that were logged from match footage of ONE goalkeeper.
+You get ${w.length} short clip${w.length > 1 ? 's' : ''}, in order. For each clip, here is what was logged:
+${w.map((x, i) => `Clip ${i + 1} (from ${hms(x.s)} to ${hms(x.e)} in ${x.v > 1 ? 'video ' + x.v : 'the video'}): logged at ${x.t} as "${x.type}": ${x.note || ''}`).join('\n')}
+For each clip, watch closely and decide:
+- "ours": "yes" if the logged action is really by the goalkeeper described below, "no" if it is the other team's goalkeeper or no goalkeeper action happens, "unsure" if you can't tell.
+- "t": the exact second the keeper acts on the ball (save, catch, punch, throw or kick; for a goal, when the shot is struck), as its position in the FULL video (M:SS, or H:MM:SS past an hour). It must be inside that clip's time range.
+- "type", "result" and a short corrected coaching "note" in plain words.
+Reply with JSON only: {"checks": [{"i": 1, "ours": "yes|no|unsure", "t": "12:34", "type": "save|catch|parry|goal|cross|1v1|distribution|positioning|communication", "result": "good|ok|poor", "note": "..."}]}
+${note ? `\nAbout the goalkeeper: <<<${note}>>>` : ''}`;
 
 // Copy one of the coach's own uploaded videos from Firebase Storage to Google, in pieces, without it passing through the browser again.
 async function fromStorage(url, key, G) {
@@ -127,17 +141,22 @@ export default async (request) => {
   // Match videos the coach already saved to the site: only their own uploads are accepted.
   const mine = u => typeof u === 'string' && uid && u.startsWith('https://firebasestorage.googleapis.com/') && decodeURIComponent(u).includes('/o/uploads/' + uid + '/');
   const stored = (Array.isArray(body.storage) ? body.storage : []).filter(mine).slice(0, 4);
-  const isMatch = body.mode === 'match';
+  const isMatch = body.mode === 'match', isVerify = body.mode === 'verify';
+  const wins = isVerify && Array.isArray(body.windows) ? body.windows.slice(0, 10).map(x => ({v: Math.max(1, Math.min(4, parseInt(x.v, 10) || 1)), s: Math.max(0, Math.floor(+x.s || 0)), e: Math.max(1, Math.ceil(+x.e || 0)), t: String(x.t || '').slice(0, 9), type: String(x.type || '').slice(0, 20), note: String(x.note || '').slice(0, 200)})).filter(x => x.e > x.s && x.e - x.s <= 90) : [];
+  if (isVerify && !wins.length) return json(400, 'Nothing to check.');
   const file = files[0] || (stored.length ? {pending: true} : null);
   const id = file ? null : youtubeId(body.url || '');
   if (!file && !id) return json(400, 'That does not look like a YouTube link. For Instagram, TikTok or Facebook, save the video to your phone and upload it instead.');
-  const note = (typeof body.note === 'string' ? body.note.slice(0, 1000) : '') + (files.length > 1 ? `\n(There are ${files.length} videos, in order. Treat them as parts of one session and keep the drills in that order.)` : '');
+  const note = (typeof body.note === 'string' ? body.note.slice(0, 1000) : '') + (files.length > 1 && !isMatch && !isVerify ? `\n(There are ${files.length} videos, in order. Treat them as parts of one session and keep the drills in that order.)` : '');
   // Long YouTube matches are watched in parts: seg = {start, end} in seconds.
   const seg = id && isMatch && body.seg && Number.isFinite(+body.seg.start) && Number.isFinite(+body.seg.end) && +body.seg.end > +body.seg.start
     ? {start: Math.max(0, Math.floor(+body.seg.start)), end: Math.min(6 * 3600, Math.ceil(+body.seg.end))} : null;
   let mediaParts = file && !stored.length ? files.map(f => ({file_data: {mime_type: String(f.mime || 'video/mp4'), file_uri: f.uri}}))
     : [Object.assign({file_data: {file_uri: 'https://www.youtube.com/watch?v=' + id}}, seg ? {video_metadata: {start_offset: seg.start + 's', end_offset: seg.end + 's'}} : {})];
   const mmss = n => Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0');
+  // Close check: one clip per logged moment, at 4 frames a second.
+  const clip = (base, x) => Object.assign({}, base, {video_metadata: {start_offset: x.s + 's', end_offset: x.e + 's', fps: 4}});
+  if (isVerify && !stored.length) mediaParts = wins.map(x => clip(mediaParts[Math.min(mediaParts.length - 1, x.v - 1)], x));
   const segNote = seg ? `\nIMPORTANT: you are only watching the part of the video from ${mmss(seg.start)} to ${mmss(seg.end)}. Give every timestamp as its position in the FULL video (between ${mmss(seg.start)} and ${mmss(seg.end)}), and base the summary, strengths and things to work on only on this part.` : '';
 
   // 3. Ask Gemini to watch it, streaming so long videos don't time out.
@@ -160,6 +179,9 @@ export default async (request) => {
         if (stored.length) {
           for (const [k, u] of stored.entries()) { send(': copying video ' + (k + 1) + '\n\n'); files.push(await fromStorage(u, key, G)); }
           mediaParts = files.map(f => ({file_data: {mime_type: String(f.mime || 'video/mp4'), file_uri: f.uri}}));
+          // Tell the page which copies Google now has, so the close check can reuse them without copying again.
+          send('data: ' + JSON.stringify({gkFiles: files.map(f => ({name: f.name, uri: f.uri, mime: f.mime}))}) + '\n\n');
+          if (isVerify) mediaParts = wins.map(x => clip(mediaParts[Math.min(mediaParts.length - 1, x.v - 1)], x));
         }
         for (const [k, f] of files.entries()) {
           for (let n = 0; n < 60; n++) {
@@ -177,8 +199,8 @@ export default async (request) => {
             method: 'POST',
             headers: {'content-type': 'application/json', 'x-goog-api-key': key},
             body: JSON.stringify({
-              contents: [{parts: [...mediaParts.map(m => Object.assign({}, m, meta ? {video_metadata: {fps: 2}} : {})), {text: isMatch ? MATCH_PROMPT(note.trim(), mediaParts.length) + segNote : PROMPT(note.trim())}]}],
-              generationConfig: isMatch ? {temperature: 0.2, maxOutputTokens: 12000, responseMimeType: 'application/json', mediaResolution: 'MEDIA_RESOLUTION_LOW'} : {temperature: 0.3, maxOutputTokens: 6000}
+              contents: [{parts: [...mediaParts.map(m => Object.assign({}, m, meta ? {video_metadata: {fps: 2}} : {})), {text: isVerify ? VERIFY_PROMPT(note.trim(), wins) : isMatch ? MATCH_PROMPT(note.trim(), files.length || 1) + segNote : PROMPT(note.trim())}]}],
+              generationConfig: isVerify ? {temperature: 0.1, maxOutputTokens: 5000, responseMimeType: 'application/json'} : isMatch ? {temperature: 0.2, maxOutputTokens: 12000, responseMimeType: 'application/json', mediaResolution: 'MEDIA_RESOLUTION_LOW'} : {temperature: 0.3, maxOutputTokens: 6000}
             })
           });
           if (r.ok && r.body) {
@@ -191,6 +213,7 @@ export default async (request) => {
           console.log('[video] ' + models[k] + ' -> ' + r.status + ' ' + m.slice(0, 300));
           // Some models refuse a custom frame rate: ask the same model again without it.
           if (r.status === 400 && meta && /fps|video_metadata|videoMetadata/i.test(m)) { meta = false; k--; continue; }
+          if (r.status === 400 && isVerify && wins.length > 1 && /video|file_data|part/i.test(m) && !/token/i.test(m)) return fail('ONE_AT_A_TIME ' + m);
           if (r.status === 400 && /private|unlisted|not available|could not|unsupported/i.test(m)) return fail('The AI could not open that video. It only works with public YouTube videos.');
           if (r.status === 401 || r.status === 403) return fail('The Gemini key on Netlify was refused: ' + m);
           // Too long to watch in one go: tell the page how long it is so it can split it into parts.
