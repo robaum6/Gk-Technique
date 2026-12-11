@@ -126,14 +126,18 @@ function landing() {
    <h1>Design a session</h1>
    <p>Build a session right here: the warm-up, technical progressions with diagrams, and the in-goal block. Drafts save automatically and only you can see them until you publish.</p>
    <section class="upcard"><h2>Start something new</h2>
-    <div class="row"><a class="btn pri" href="#design-new">Blank session</a>${st.hasClaude && st.me ? '<button class="btn" id="dzfileopen" aria-expanded="false" aria-controls="dzfile">From photos or files</button>' : ''}${window.GKVideo && st.me ? '<button class="btn" id="dzvidopen" aria-expanded="false" aria-controls="dzvid">From a YouTube video</button>' : ''}</div>
+    <div class="row"><a class="btn pri" href="#design-new">Blank session</a>${st.hasClaude && st.me ? '<button class="btn" id="dzfileopen" aria-expanded="false" aria-controls="dzfile">From photos or files</button>' : ''}${window.GKVideo && st.me ? '<button class="btn" id="dzvidopen" aria-expanded="false" aria-controls="dzvid">From a video</button>' : ''}</div>
     ${st.hasClaude && st.me ? `<div class="dzvid" id="dzfile" hidden><p class="small">Add photos or PDFs of a session plan: printed sheets, handwritten notes, whiteboard drawings or screenshots. Up to 6 pages in all, in order. AI reads them and drafts the session with diagrams for you to check and edit.</p>
      <label class="btn ghost dzpick">Choose photos or files<input id="dzfiles" type="file" accept="image/*,application/pdf" multiple hidden></label>
      <ul class="dzflist" id="dzflist"></ul>
      <label class="sr" for="dzfnote">Notes for the AI</label><input id="dzfnote" placeholder="Optional: e.g. U12 group, skip the warm-up, add coaching points">
      <div class="row"><button class="btn pri" id="dzfgo" disabled>Build session</button><span class="status" id="dzfst" role="status"></span></div></div>` : ''}
-    ${window.GKVideo && st.me ? `<div class="dzvid" id="dzvid" hidden><p class="small">Paste a link to a public YouTube video of a goalkeeper session. AI watches it, writes up the drills, then drafts the whole session with diagrams for you to check and edit.</p>
-     <label class="sr" for="dzyt">YouTube link</label><input id="dzyt" type="url" inputmode="url" placeholder="https://www.youtube.com/watch?v=…">
+    ${window.GKVideo && st.me ? `<div class="dzvid" id="dzvid" hidden><p class="small">Use a video of a goalkeeper session from YouTube, Instagram, TikTok, Facebook or your phone. AI watches it, writes up the drills, then drafts the whole session with diagrams for you to check and edit.</p>
+     <label class="sr" for="dzyt">Video link</label><input id="dzyt" type="url" inputmode="url" placeholder="Paste a link: YouTube, Instagram, TikTok, Facebook…">
+     <p class="small dzythelp" id="dzythelp" hidden></p>
+     <div class="dzor"><span>or</span></div>
+     <div class="rowf"><label class="btn ghost">Upload a video file<input id="dzytfile" type="file" accept="video/*" hidden></label><span class="small" id="dzytfname">Up to 10 minutes and 200 MB. Saved from Instagram, TikTok, Facebook or your camera roll.</span></div>
+     <p class="small dzyrights">Only use videos you made or have permission to use.</p>
      <label class="sr" for="dzytnote">Anything to change</label><input id="dzytnote" placeholder="Optional: e.g. only the first two drills, or make it for U12s">
      <div class="row"><button class="btn pri" id="dzytgo">Watch the video</button><span class="status" id="dzytst" role="status"></span></div>
      <div id="dzytrev" hidden><label for="dzytnotes"><b>What the AI saw</b> <span class="small">Check it against the video and fix anything wrong (who serves, where people stand, what happens) before it builds the session. Positions are in yards: (sideways from the centre of the goal, out from the goal line).</span></label><textarea id="dzytnotes" rows="14"></textarea><div class="row"><button class="btn pri" id="dzytbuild">Build the session</button><button class="btn ghost" id="dzytagain">Watch again</button></div></div></div>` : ''}
@@ -181,13 +185,46 @@ function landing() {
     } catch (e) { fgo.disabled = false; st3.textContent = S().errText(e); st3.classList.add('bad'); }
   };
   const yt = $('#dzytgo');
+  // Links from sites that don't let other apps open their videos get a "save it, then upload it" tip.
+  const SAVE_TIPS = {
+    tiktok: 'TikTok links can\'t be opened directly. In TikTok, tap Share → Save video, then upload the file below.',
+    instagram: 'Instagram links can\'t be opened directly. For your own Reel, open it → ⋯ → Download. For someone else\'s, ask them for the video or screen-record it, then upload the file below.',
+    facebook: 'Facebook links can\'t be opened directly. For your own video, open it → ⋯ → Download video. Otherwise ask the owner for the file or screen-record it, then upload it below.',
+    x: 'X (Twitter) links can\'t be opened directly. Save the video to your phone, then upload the file below.',
+    other: 'Only YouTube links can be opened directly. Save the video to your phone or computer, then upload the file below.'
+  };
+  const siteOf = u => /tiktok\.com/i.test(u) ? 'tiktok' : /instagram\.com|instagr\.am/i.test(u) ? 'instagram' : /facebook\.com|fb\.watch|fb\.com/i.test(u) ? 'facebook' : /(^|\/\/|\.)(x|twitter)\.com/i.test(u) ? 'x' : /youtu\.?be/i.test(u) ? 'youtube' : u ? 'other' : '';
+  let vidPick = null, vidRef = null;   // the chosen file, and the copy Google already has
+  const help = $('#dzythelp'), yin = $('#dzyt');
+  if (yin) yin.oninput = () => { const k = siteOf(yin.value.trim()); help.hidden = !k || k === 'youtube'; help.textContent = SAVE_TIPS[k] || ''; };
+  const yf = $('#dzytfile');
+  if (yf) yf.onchange = async () => {
+    const f = yf.files[0], st2 = $('#dzytst'); yf.value = ''; if (!f) return;
+    st2.classList.remove('bad'); st2.textContent = '';
+    if (!/^video\//.test(f.type)) { st2.textContent = 'Choose a video file (MP4 or MOV).'; st2.classList.add('bad'); return; }
+    if (f.size > 200 * 1024 * 1024) { st2.textContent = 'That video is over 200 MB. Trim it, or save it at a lower quality, then try again.'; st2.classList.add('bad'); return; }
+    const dur = await new Promise(res => { const el = document.createElement('video'); el.preload = 'metadata'; el.onloadedmetadata = () => { res(el.duration); URL.revokeObjectURL(el.src); }; el.onerror = () => res(NaN); el.src = URL.createObjectURL(f); });
+    if (isFinite(dur) && dur > 600) { st2.textContent = 'That video is ' + Math.round(dur / 60) + ' minutes long. Use one up to 10 minutes, or trim it first.'; st2.classList.add('bad'); return; }
+    vidPick = f; vidRef = null; yin.value = ''; help.hidden = true;
+    $('#dzytfname').textContent = '✓ ' + f.name + (isFinite(dur) ? ' · ' + Math.floor(dur / 60) + ':' + String(Math.round(dur % 60)).padStart(2, '0') : '');
+  };
   if (yt) yt.onclick = async () => {
     const url = $('#dzyt').value.trim(), note = $('#dzytnote').value.trim(), st2 = $('#dzytst');
     st2.classList.remove('bad');
-    if (!/youtu\.?be/i.test(url)) { st2.textContent = 'Paste a YouTube link first (from the Share button on YouTube).'; st2.classList.add('bad'); return; }
-    yt.disabled = true; $('#dzytrev').hidden = true; st2.textContent = 'AI is watching the video. This can take a minute or two…';
+    let src = null;
+    if (url) {
+      const k = siteOf(url);
+      if (k !== 'youtube') { st2.textContent = SAVE_TIPS[k]; st2.classList.add('bad'); return; }
+      src = url; vidPick = null; vidRef = null; $('#dzytfname').textContent = 'Up to 10 minutes and 200 MB.';
+    } else if (!vidPick) { st2.textContent = 'Paste a YouTube link or upload a video file first.'; st2.classList.add('bad'); return; }
+    yt.disabled = true; $('#dzytrev').hidden = true;
     try {
-      const notes = await window.GKVideo(url, note, t => { st2.textContent = 'AI is watching the video and writing up the drills… (' + t.split(/\s+/).length + ' words so far)'; }, n => { st2.textContent = 'Google\'s video AI is busy. Trying again (' + n + ' of 3)…'; });
+      if (!src) {
+        if (!vidRef) { st2.textContent = 'Uploading the video… 0%'; vidRef = await window.GKVideoUpload(vidPick, p => { st2.textContent = 'Uploading the video… ' + Math.round(p * 100) + '%'; }); }
+        src = vidRef;
+      }
+      st2.textContent = 'AI is watching the video. This can take a minute or two…';
+      const notes = await window.GKVideo(src, note, t => { st2.textContent = 'AI is watching the video and writing up the drills… (' + t.split(/\s+/).length + ' words so far)'; }, n => { st2.textContent = 'Google\'s video AI is busy. Trying again (' + n + ' of 3)…'; });
       $('#dzytnotes').value = notes.replace(/\*\*/g, '');
       $('#dzytrev').hidden = false; yt.hidden = true;
       st2.textContent = 'Done watching. Check the write-up below, then build the session.';
@@ -202,7 +239,7 @@ function landing() {
     if (!notes) return;
     build.disabled = true; again.disabled = true; st2.classList.remove('bad'); st2.textContent = 'Drafting your session and drawing the diagrams…';
     try {
-      const out = await S().draftFromNotes('Notes written from a YouTube video (' + url + ') and checked by the coach:\n' + notes + (note ? '\n\nThe coach also asks: ' + note : ''), null, {video: true});
+      const out = await S().draftFromNotes('Notes written from a video' + (url ? ' (' + url + ')' : '') + ' and checked by the coach:\n' + notes + (note ? '\n\nThe coach also asks: ' + note : ''), null, {video: true});
       if (!location.hash.startsWith('#design')) return;
       const f = fromStore(out); if (!f.author) f.author = savedName();
       startEdit(f, null, null);

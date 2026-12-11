@@ -141,7 +141,7 @@ async function watchOnce(url, note, onText, attempt) {
   const token = await current.getIdToken();
   const res = await fetch(C.videoEndpoint || '/api/video', {
     method: 'POST', headers: {'content-type': 'application/json', authorization: 'Bearer ' + token},
-    body: JSON.stringify({url, note: note || '', attempt: Math.min(attempt, 2)})
+    body: JSON.stringify(Object.assign(typeof url === 'object' ? {file: url} : {url}, {note: note || '', attempt: Math.min(attempt, 2)}))
   });
   if (!res.ok || !res.body) { let m = ''; try { m = (await res.json()).error; } catch (e) {} throw new Error(m || 'Building from a video is not available right now.'); }
   const reader = res.body.getReader(), dec = new TextDecoder();
@@ -169,6 +169,29 @@ async function watchOnce(url, note, onText, attempt) {
   return text;
 }
 window.GKVideo = watchVideo;
+
+/* Send a video file (saved from Instagram, TikTok, Facebook, a phone camera…) to Google for the AI to watch.
+   It goes through the site's /api/video function in 4 MB pieces. Returns what GKVideo needs instead of a link. */
+async function uploadVideo(file, onProgress) {
+  if (!current) throw new Error('Sign in to build a session from a video.');
+  const ep = C.videoEndpoint || '/api/video', tok = async () => 'Bearer ' + await current.getIdToken();
+  const err = async r => { let m = ''; try { m = (await r.json()).error; } catch (e) {} return new Error(m || 'Upload failed. Try again.'); };
+  const mime = file.type || 'video/mp4';
+  const s = await fetch(ep + '?step=start', {method: 'POST', headers: {'content-type': 'application/json', authorization: await tok()}, body: JSON.stringify({size: file.size, mime})});
+  if (!s.ok) throw await err(s);
+  const {upload} = await s.json(), CH = 4 * 1024 * 1024;
+  for (let off = 0; off < file.size; off += CH) {
+    const end = Math.min(file.size, off + CH), last = end >= file.size;
+    let r, tries = 0;
+    do {
+      r = await fetch(ep + '?step=chunk', {method: 'POST', headers: {authorization: await tok(), 'x-gk-upload': upload, 'x-gk-offset': String(off), 'x-gk-last': last ? '1' : '0', 'content-type': 'application/octet-stream'}, body: file.slice(off, end)});
+    } while (!r.ok && ++tries < 3 && await new Promise(res => setTimeout(res, 1500 * tries)) === undefined);
+    if (!r.ok) throw await err(r);
+    onProgress && onProgress(end / file.size);
+    if (last) { const f = await r.json(); if (!f.uri) throw new Error('Upload did not finish. Try again.'); return {name: f.name, uri: f.uri, mime: f.mime || mime}; }
+  }
+}
+window.GKVideoUpload = uploadVideo;
 
 /* ---------- the window.claude interface the app expects ---------- */
 const spaces = {db, user, assets, sample};
