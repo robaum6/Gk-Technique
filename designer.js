@@ -6,7 +6,7 @@ const S = () => window.GKStore;
 const TOPICS = G.topics.map(t => t.id);
 const LBL = ['', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', '1', '2', '3', '4', '5'];
 const blk = (name, game) => Object.assign({name, min: '', setup: '', seq: [''], reps: '', cp: [''], dg: 'G'}, game ? {score: ''} : {});
-const savedName = () => { try { return localStorage.getItem('gkCoachName') || ''; } catch (e) { return ''; } };
+const savedName = () => { let n = ''; try { n = localStorage.getItem('gkCoachName') || ''; } catch (e) {} const u = window.GKAuth && window.GKAuth.user; return n || (u && u.displayName) || ''; };
 const blank = (fmt) => ({author: savedName(), fmt: fmt === 'one' ? 'one' : '', title: '', topic: '', level: '', subs: [], moment: '', objective: '', equip: '', source: '', tech: {min: '', progs: [blk('Activity 1')]}, game: null, noGame: '', end: null, warm: null, dist: '', q: [], easier: '', harder: ''});
 let D = {priv: false, s: null, draftId: null, pub: null, tab: 'build', drafts: [], sub: null, saveT: null, busy: false, arg: null};
 
