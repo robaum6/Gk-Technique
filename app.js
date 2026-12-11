@@ -237,16 +237,18 @@ function savePDF(s) {
   try { window.print(); } catch (e) {}
   setTimeout(() => { if (!matchMedia('print').matches) done(); }, 1500);
 }
+// A video clip this browser can't show (e.g. an iPhone HEVC video on Windows) plays sound over a black picture: say so.
+// Media events don't bubble, so listen in the capture phase for every clip on any page, editor included.
+(() => {
+  const note = v => { if (!v.closest || !v.closest('.clip, .dzclip') || v.dataset.warned) return; v.dataset.warned = '1'; const p = document.createElement('span'); p.className = 'clipwarn'; p.textContent = 'This browser can\'t show this clip (iPhone HEVC format). It plays on phones. To fix it, remove it and add it again from an iPhone or iPad, which converts it.'; v.after(p); };
+  document.addEventListener('error', e => { if (e.target.tagName === 'VIDEO') note(e.target); }, true);
+  document.addEventListener('loadeddata', e => { if (e.target.tagName === 'VIDEO' && !e.target.videoWidth) note(e.target); }, true);
+})();
 function bindSheet(s) {
   const fb = $('#favbtn'); if (fb) fb.onclick = () => window.GKFavs && window.GKFavs.toggle(s.id);
   document.querySelectorAll('[data-go]').forEach(a => a.onclick = e => { e.preventDefault(); document.getElementById(a.dataset.go)?.scrollIntoView({behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth'}); });
   const pb = $('#pdfbtn'); if (pb) pb.onclick = () => savePDF(s);
-  // A clip this browser can't show (e.g. an iPhone HEVC video on Windows) plays sound over a black picture: say so.
-  document.querySelectorAll('.clip video').forEach(v => {
-    const note = () => { if (v.dataset.warned) return; v.dataset.warned = '1'; const p = document.createElement('span'); p.className = 'clipwarn'; p.textContent = 'This browser can\'t show this clip (iPhone HEVC format). Try it on a phone, or ask the coach to re-upload it.'; v.after(p); };
-    v.addEventListener('error', note);
-    v.addEventListener('loadeddata', () => { if (!v.videoWidth) note(); });
-  });
+
   if (s.up && G.hooks && G.hooks.afterSession) G.hooks.afterSession(s);
   if (G.hooks && G.hooks.afterSheet) G.hooks.afterSheet(s);
 }
