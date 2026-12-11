@@ -79,7 +79,7 @@
   const color = id => (G.topics.find(t => t.id === id) || {}).color || 'var(--navy)';
 
   /* ---------- account: role and scores ---------- */
-  let uid = null, role = 'coach', scores = {}, subs = [], profile = {};
+  let uid = null, role = 'coach', scores = {}, subs = [], profile = {}, hl = null, hlBusy = false;
   const LS = 'gkQuiz', PEND = 'gkRolePending';
   const lsGet = k => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } };
   const lsSet = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
@@ -88,9 +88,9 @@
     document.body.classList.toggle('keeper', role === 'keeper');
     document.dispatchEvent(new Event('gk-role'));
     // Goalkeepers can't design sessions: send them away from the designer if they land there.
-    if (role === 'keeper' && /^#(design|edit-|upload)/.test(location.hash) && A()) A().route();
+    if (role === 'keeper' && /^(#(design|edit-|upload|home)|#?)$|^#(design|edit-|upload)/.test(location.hash) && A()) A().route();
   };
-  function rerender() { const h = location.hash.slice(1); if (h === 'portal' || h === 'quizzes') views[h](); }
+  function rerender() { const h = location.hash.slice(1); if ((h === 'portal' && !hlBusy) || h === 'quizzes') views[h](); }
 
   setInterval(() => {
     const st = S();
@@ -98,8 +98,9 @@
     const me = st.db && st.me ? st.me : null;
     if (me === uid) return;
     uid = me; subs.forEach(u => { try { u(); } catch (e) {} }); subs = [];
-    profile = {};
+    profile = {}; hl = null;
     if (!uid) { role = 'coach'; scores = lsGet(LS) || {}; announce(); rerender(); return; }
+    subs.push(st.db.doc(base() + 'prefs/highlight').onSnapshot(d => { hl = d.exists ? d.data() : null; rerender(); }, () => {}));
     subs.push(st.db.doc(base() + 'prefs/profile').onSnapshot(d => { profile = d.exists ? d.data() : {}; document.dispatchEvent(new Event('gk-profile')); rerender(); }, () => {}));
     role = lsGet('gkRole:' + uid) || 'coach'; announce();
     subs.push(st.db.doc(base() + 'prefs/me').onSnapshot(async d => {
@@ -143,9 +144,17 @@
     quizzes() {
       const done = Object.keys(Q).filter(t => scores[t]).length;
       $('#view').innerHTML = `<section class="hero compact"><div class="wrap"><h1>Quizzes</h1>
-        <span class="mrmeta">Test what you know about each topic: ${Object.values(Q)[0].length} questions each, with the answer explained after you finish.${uid ? '' : ' Sign in to save your scores to your account.'}</span></div></section>
+        <span class="mrmeta">Test what you know: topic quizzes, plus quizzes made by coaches. Every answer is explained after you finish.${uid ? '' : ' Sign in to save your scores to your account.'}</span></div></section>
         <div class="wrap qzpage up"><p class="small mrback">${done} of ${Object.keys(Q).length} quizzes taken</p>
-        <div class="qzgrid">${Object.keys(Q).map(t => `<a class="qzcard" href="#quiz-${t}" style="--tc:${color(t)}"><b>${esc(NAMES[t])}</b><span>${Q[t].length} questions</span><em>${scoreTxt(t)}</em></a>`).join('')}</div></div>`;
+        <h2>Topic quizzes</h2>
+        <div class="qzgrid">${Object.keys(Q).map(t => `<a class="qzcard" href="#quiz-${t}" style="--tc:${color(t)}"><b>${esc(NAMES[t])}</b><span>${Q[t].length} questions</span><em>${scoreTxt(t)}</em></a>`).join('')}</div>
+        <div class="rowf cqhead"><h2>Coach quizzes</h2>${uid && role !== 'keeper' ? '<a class="btn pri sm" href="#quiz-new">+ Create a quiz</a>' : ''}</div>
+        ${(() => {
+          const all = [...cq.values()].flat().sort((a, b) => (b.at || 0) - (a.at || 0));
+          if (!cqLoaded) return '<p class="small">Loading…</p>';
+          if (!all.length) return `<p class="small">No coach quizzes yet.${uid && role !== 'keeper' ? ' Create the first one for your goalkeepers.' : ''}</p>`;
+          return `<div class="qzgrid">${all.map(x => { const k = 'c-' + x.uid + '-' + x.id; return `<a class="qzcard" href="#cquiz-${esc(x.uid)}.${esc(x.id)}" style="--tc:${color(x.topic)}"><b>${esc(x.title)}</b><span>${esc(NAMES[x.topic] || '')} · ${x.qs.length} questions · by ${x.uid === uid ? 'you' : esc(x.by || 'a coach')}</span><em>${scoreTxt(k)}</em></a>`; }).join('')}</div>`;
+        })()}</div>`;
     },
     portal() {
       const st = S();
@@ -167,9 +176,14 @@
           <a class="qzcard" href="#favorites" style="--tc:var(--ss)"><b>My favorites</b><span>${(window.GKFavs ? GKFavs.list.length : 0)} saved sessions</span></a>
           <a class="qzcard" href="#group" style="--tc:var(--fw)"><b>Browse sessions</b><span>Every topic and level</span></a>
         </div>
+        <section class="upcard pphl"><h2>My highlight video</h2>
+          ${hl && hl.url ? `<video src="${esc(hl.url)}" controls playsinline preload="metadata"></video><p class="small">${esc(hl.name || '')}${hl.dur ? ' · ' + Math.floor(hl.dur / 60) + ':' + String(Math.round(hl.dur % 60)).padStart(2, '0') : ''}</p>` : '<p>Show off your best saves: add one highlight video, 10 seconds to 3 minutes long.</p>'}
+          <div class="rowf"><label class="btn ${hl && hl.url ? 'ghost' : 'pri'}">${hl && hl.url ? 'Replace video' : 'Upload highlight video'}<input id="hlf" type="file" accept="video/*" hidden></label>${hl && hl.url ? '<button class="btn ghost" id="hlrm">Remove</button>' : ''}</div>
+          <p class="status" id="hlst" role="status"></p><p class="small">Up to 250 MB. Private to you for now.</p></section>
         <section class="upcard"><h2>My match reviews</h2><div id="ppm"><p class="small">Loading…</p></div></section>
         <section class="upcard"><h2>My quiz scores</h2><ul class="ppq">${Object.keys(Q).map(t => `<li><a href="#quiz-${t}">${esc(NAMES[t])}</a><span>${scoreTxt(t)}</span></li>`).join('')}</ul></section>
         </div>`;
+      bindHL();
       const u = st.db.collection(base() + 'matches').onSnapshot(sn => {
         u();
         const box = $('#ppm'); if (!box) return;
@@ -182,41 +196,171 @@
     },
     quiz(t) {
       if (!Q[t]) { location.replace('#quizzes'); return; }
-      const qs = Q[t].map(([q, opts, ans, why]) => { const o = opts.map((x, i) => ({x, ok: i === ans})); for (let i = o.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [o[i], o[j]] = [o[j], o[i]]; } return {q, o, why}; });
-      $('#view').innerHTML = `<section class="hero compact"><div class="wrap"><h1>${esc(NAMES[t])} quiz</h1>
-        <span class="mrmeta">${qs.length} questions. ${scores[t] ? 'Your best: ' + scores[t].best + '/' + scores[t].total + '.' : 'Pick one answer for each.'}</span></div></section>
-        <div class="wrap qzpage up" style="--tc:${color(t)}"><p class="mrback"><a href="#quizzes">← All quizzes</a></p>
-        <form id="qzf">${qs.map((x, i) => `<fieldset class="qzq" data-i="${i}"><legend><span>${i + 1}</span>${esc(x.q)}</legend>
-          ${x.o.map((o, k) => `<label class="qzo"><input type="radio" name="q${i}" value="${k}"><span>${esc(o.x)}</span></label>`).join('')}<p class="qzwhy" hidden></p></fieldset>`).join('')}
-        <div class="row"><button class="btn pri" type="submit">Check my answers</button><span class="status" id="qzst" role="status"></span></div></form>
-        <div id="qzres"></div></div>`;
-      $('#qzf').onsubmit = async e => {
-        e.preventDefault();
-        const picks = qs.map((x, i) => { const r = document.querySelector(`input[name=q${i}]:checked`); return r ? +r.value : -1; });
-        const miss = picks.indexOf(-1);
-        if (miss >= 0) { $('#qzst').textContent = `Answer question ${miss + 1} first.`; document.querySelector(`[data-i="${miss}"]`).scrollIntoView({behavior: 'smooth', block: 'center'}); return; }
-        let got = 0;
-        qs.forEach((x, i) => {
-          const fs = document.querySelector(`[data-i="${i}"]`), ok = x.o[picks[i]].ok; if (ok) got++;
-          fs.classList.add(ok ? 'right' : 'wrong'); fs.querySelectorAll('input').forEach(r => r.disabled = true);
-          fs.querySelectorAll('.qzo').forEach((l, k) => { if (x.o[k].ok) l.classList.add('ans'); });
-          const w = fs.querySelector('.qzwhy'); w.hidden = false; w.innerHTML = `<b>${ok ? '✓ Correct.' : '✗ Not quite.'}</b> ${esc(x.why)}`;
-        });
-        const best = Math.max(got, (scores[t] || {}).best || 0);
-        await saveScore(t, got, qs.length);
-        $('#qzf .row').remove();
-        const msg = got === qs.length ? 'Perfect score!' : got >= qs.length * 0.7 ? 'Nice work.' : 'Read the explanations and try again.';
-        $('#qzres').innerHTML = `<section class="upcard qzscore"><h2>You scored ${got}/${qs.length}</h2><p>${msg} ${best > got ? `Your best is ${best}/${qs.length}.` : ''}</p>
-          <div class="rowf"><button class="btn pri" id="qzagain">Try again</button><a class="btn ghost" href="#topic-${t}">${esc(NAMES[t])} sessions</a><a class="btn ghost" href="#quizzes">All quizzes</a></div>
-          ${uid ? '' : '<p class="small">Sign in to save your scores to your account.</p>'}</section>`;
-        $('#qzagain').onclick = () => { views.quiz(t); scrollTo(0, 0); };
-        $('#qzres').scrollIntoView({behavior: 'smooth', block: 'center'});
+      run({key: t, title: NAMES[t] + ' quiz', qs: Q[t], topic: t});
+    },
+    cquiz(ref, tries = 0) {
+      const [cu, id] = ref.split('.'), qz = (cq.get(cu) || []).find(x => x.id === id);
+      if (!qz) { if (!cqLoaded || tries < 6) { loadCQ(); $('#view').innerHTML = '<div class="wrap page"><h1>Quiz</h1><p>Loading…</p></div>'; setTimeout(() => location.hash === '#cquiz-' + ref && views.cquiz(ref, tries + 1), 500); return; } $('#view').innerHTML = '<div class="wrap page"><h1>Quiz not found</h1><p>It may have been removed. <a href="#quizzes">All quizzes</a></p></div>'; return; }
+      const mine = cu === uid, owner = !!(window.GKAuth && GKAuth.isOwner);
+      run({key: 'c-' + cu + '-' + id, title: qz.title, by: qz.by, desc: qz.desc, topic: qz.topic, qs: qz.qs.map(x => [x.q, x.o, x.a, x.why || '']),
+        tools: mine ? `<a class="btn ghost sm" href="#quiz-edit-${esc(id)}">Edit quiz</a>` : owner ? `<button class="btn ghost sm" id="cqrm">Remove quiz (owner)</button>` : ''});
+      const rm = $('#cqrm');
+      if (rm) rm.onclick = async () => { if (rm.dataset.sure !== '1') { rm.dataset.sure = '1'; rm.textContent = 'Tap again to remove'; return; } try { await S().db.doc('quizzes/' + cu + '/q/' + id).delete(); location.hash = 'quizzes'; } catch (e) { rm.textContent = 'Could not remove'; } };
+    },
+    build(id) {
+      if (!uid) { $('#view').innerHTML = `<div class="wrap page up"><h1>Create a quiz</h1><p>Sign in with a coach account to create quizzes for your goalkeepers.</p><p><button class="btn pri" onclick="window.GKSignIn && GKSignIn()">Sign in or create an account</button></p></div>`; return; }
+      if (role === 'keeper') { $('#view').innerHTML = `<div class="wrap page up"><h1>Create a quiz</h1><p>Creating quizzes is for coach accounts. You can take every quiz on the <a href="#quizzes">Quizzes</a> page.</p></div>`; return; }
+      let qz;
+      if (id) {
+        const ex = (cq.get(uid) || []).find(x => x.id === id);
+        if (!ex) { if (!cqLoaded) { loadCQ(); $('#view').innerHTML = '<div class="wrap page"><h1>Edit quiz</h1><p>Loading…</p></div>'; setTimeout(() => location.hash === '#quiz-edit-' + id && views.build(id), 500); return; } location.replace('#quizzes'); return; }
+        qz = JSON.parse(JSON.stringify(ex)); qz.qs.forEach(x => { while (x.o.length < 4) x.o.push(''); });
+      } else qz = {title: '', topic: 'fw', desc: '', qs: Array.from({length: 8}, blankQ)};
+      const draw = () => {
+        $('#view').innerHTML = `<section class="hero compact"><div class="wrap"><h1>${id ? 'Edit quiz' : 'Create a quiz'}</h1>
+          <span class="mrmeta">8 to 10 multiple-choice questions. Published quizzes appear on the Quizzes page for every coach and goalkeeper, with your name.</span></div></section>
+          <div class="wrap qzpage up" style="--tc:${color(qz.topic)}"><p class="mrback"><a href="#quizzes">← All quizzes</a></p>
+          <section class="upcard"><div class="mrgrid">
+            <label class="stack" for="cqt"><b>Quiz title</b><input id="cqt" maxlength="100" value="${esc(qz.title)}" placeholder="e.g. U12 crosses check"></label>
+            <label class="stack" for="cqtp"><b>Topic</b><select id="cqtp">${G.topics.map(t => `<option value="${t.id}"${t.id === qz.topic ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label></div>
+            <label class="stack" for="cqd"><b>Description</b> <span class="small">Optional</span></label><input id="cqd" maxlength="200" value="${esc(qz.desc || '')}" placeholder="e.g. For after our Tuesday session"></section>
+          ${qz.qs.map((x, i) => `<fieldset class="qzq cqb" data-i="${i}"><legend><span>${i + 1}</span>Question ${i + 1}${qz.qs.length > 8 ? `<button type="button" class="btn ghost sm cqdel" data-del="${i}">Remove</button>` : ''}</legend>
+            <textarea class="cqq" maxlength="300" rows="2" placeholder="Question">${esc(x.q)}</textarea>
+            <p class="small">Answers: fill in 2 to 4 and pick the right one.</p>
+            ${x.o.map((o, k) => `<label class="qzo cqo"><input type="radio" name="cqa${i}" value="${k}"${x.a === k ? ' checked' : ''} aria-label="Answer ${k + 1} is right"><input class="cqopt" maxlength="150" value="${esc(o)}" placeholder="Answer ${k + 1}"></label>`).join('')}
+            <input class="cqwhy" maxlength="300" value="${esc(x.why || '')}" placeholder="Why it's right (optional, shown after they finish)"></fieldset>`).join('')}
+          ${qz.qs.length < 10 ? '<p><button class="btn ghost" id="cqadd" type="button">+ Add a question</button> <span class="small">Up to 10</span></p>' : ''}
+          <div class="row"><button class="btn pri" id="cqsave">${id ? 'Save changes' : 'Publish quiz'}</button>${id ? '<button class="btn danger" id="cqdelq">Delete quiz</button>' : ''}<span class="status" id="cqst" role="status"></span></div></div>`;
+        $('#cqtp').onchange = () => { sync(); draw(); };
+        const add = $('#cqadd'); if (add) add.onclick = () => { sync(); qz.qs.push(blankQ()); draw(); document.querySelector(`[data-i="${qz.qs.length - 1}"] .cqq`).focus(); };
+        document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { sync(); qz.qs.splice(+b.dataset.del, 1); draw(); });
+        $('#cqsave').onclick = save;
+        const dq = $('#cqdelq');
+        if (dq) dq.onclick = async () => { if (dq.dataset.sure !== '1') { dq.dataset.sure = '1'; dq.textContent = 'Tap again to delete'; return; } try { await S().db.doc('quizzes/' + uid + '/q/' + id).delete(); location.hash = 'quizzes'; } catch (e) { say(e.message || 'Could not delete.', true); } };
       };
+      const say = (t, bad) => { const s = $('#cqst'); s.textContent = t; s.classList.toggle('bad', !!bad); };
+      const sync = () => {
+        qz.title = $('#cqt').value.trim(); qz.topic = $('#cqtp').value; qz.desc = $('#cqd').value.trim();
+        document.querySelectorAll('.cqb').forEach((f, i) => { const x = qz.qs[i]; x.q = f.querySelector('.cqq').value.trim(); x.o = [...f.querySelectorAll('.cqopt')].map(o => o.value.trim()); const r = f.querySelector('input[type=radio]:checked'); x.a = r ? +r.value : -1; x.why = f.querySelector('.cqwhy').value.trim(); });
+      };
+      async function save() {
+        sync();
+        if (!qz.title) { say('Give the quiz a title.', true); $('#cqt').focus(); return; }
+        const out = [];
+        for (let i = 0; i < qz.qs.length; i++) {
+          const x = qz.qs[i], f = document.querySelector(`[data-i="${i}"]`), bad = t => { say(`Question ${i + 1}: ${t}`, true); f.scrollIntoView({behavior: 'smooth', block: 'center'}); };
+          if (!x.q) return bad('write the question.');
+          if (x.o.filter(Boolean).length < 2) return bad('fill in at least 2 answers.');
+          if (x.a < 0 || !x.o[x.a]) return bad('pick the right answer (the circle next to it).');
+          const keep = x.o.map((o, k) => [o, k]).filter(([o]) => o);
+          out.push({q: x.q, o: keep.map(([o]) => o), a: keep.findIndex(([, k]) => k === x.a), why: x.why});
+        }
+        const b = $('#cqsave'); b.disabled = true; say('Saving…');
+        const qid = id || (Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
+        const by = ((window.GKAuth && GKAuth.user && GKAuth.user.displayName) || 'Coach').slice(0, 80);
+        const old = id ? (cq.get(uid) || []).find(x => x.id === id) : null;
+        try {
+          await S().db.doc('quizzes/' + uid).set({at: Date.now()});
+          const doc = {title: qz.title.slice(0, 100), topic: qz.topic, desc: qz.desc.slice(0, 200), by, qs: out, at: Date.now(), created: (old && old.created) || Date.now()};
+          await S().db.doc('quizzes/' + uid + '/q/' + qid).set(doc);
+          cq.set(uid, (cq.get(uid) || []).filter(x => x.id !== qid).concat(Object.assign({id: qid, uid}, doc)));
+          loadCQ(); location.hash = 'cquiz-' + uid + '.' + qid;
+        } catch (e) { b.disabled = false; say(e.message || 'Could not save. Try again.', true); }
+      }
+      draw();
     }
   };
+  /* Highlight video: one clip, 10 s to 3 min, saved to the player's uploads; prefs/highlight {url, name, dur, at}. */
+  function bindHL() {
+    const inp = $('#hlf'), rm = $('#hlrm');
+    const say = (t, bad) => { const s = $('#hlst'); if (s) { s.textContent = t; s.classList.toggle('bad', !!bad); } };
+    if (rm) rm.onclick = async () => {
+      if (rm.dataset.sure !== '1') { rm.dataset.sure = '1'; rm.textContent = 'Tap again to remove'; return; }
+      try { const old = hl; await S().db.doc(base() + 'prefs/highlight').delete(); if (old && old.url) { try { await (await window.claude.use('assets')).remove(old.url); } catch (e) {} } } catch (e) { say(e.message || 'Could not remove.', true); }
+    };
+    if (!inp) return;
+    inp.onchange = async () => {
+      let f = inp.files[0]; inp.value = ''; if (!f) return;
+      if (!/^video\//.test(f.type) && !/\.(mp4|mov|m4v|webm)$/i.test(f.name)) return say('Choose a video file.', true);
+      if (f.size > 250 * 1024 * 1024) return say('That video is over 250 MB. Trim it or export it at 720p or 1080p.', true);
+      const dur = await new Promise(res => { const v = document.createElement('video'); v.preload = 'metadata'; v.onloadedmetadata = () => { res(v.duration); URL.revokeObjectURL(v.src); }; v.onerror = () => res(NaN); v.src = URL.createObjectURL(f); });
+      const C = window.GKClip;
+      if (!isFinite(dur)) return say(C && await C.isHEVC(f) ? C.HEVC_TIP : 'Could not read that video. Try an MP4 file.', true);
+      if (dur < 10) return say('The highlight video needs to be at least 10 seconds long.', true);
+      if (dur > 181) return say('The highlight video can be up to 3 minutes long. Trim it and try again.', true);
+      hlBusy = true;
+      try {
+        if (C && await C.isHEVC(f)) {
+          if (!C.canConvert()) { hlBusy = false; return say(C.HEVC_TIP, true); }
+          f = await C.toH264(f, dur, p => say('Converting so it plays on every device… ' + Math.round(p * 100) + '%. Keep this page open.'));
+        }
+        const assets = await window.claude.use('assets');
+        const r = await assets.uploadWithProgress(f, p => say('Uploading… ' + Math.round(p * 100) + '%'));
+        const old = hl;
+        await S().db.doc(base() + 'prefs/highlight').set({url: r.url, name: f.name.slice(0, 120), dur: Math.round(dur), at: Date.now()});
+        if (old && old.url && old.url !== r.url) { try { await assets.remove(old.url); } catch (e) {} }
+        hlBusy = false; hl = {url: r.url, name: f.name, dur: Math.round(dur)}; views.portal();
+      } catch (e) { hlBusy = false; say((e && e.message) || 'Upload failed. Try again.', true); }
+    };
+  }
+  const blankQ = () => ({q: '', o: ['', '', '', ''], a: -1, why: ''});
+
+  /* Take any quiz: built-in (qz.qs rows are [question, options, right index, why]). */
+  function run(qz) {
+    const t = qz.key, tp = qz.topic;
+    const qs = qz.qs.map(([q, opts, ans, why]) => { const o = opts.map((x, i) => ({x, ok: i === ans})); for (let i = o.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [o[i], o[j]] = [o[j], o[i]]; } return {q, o, why}; });
+    $('#view').innerHTML = `<section class="hero compact"><div class="wrap"><h1>${esc(qz.title)}</h1>
+      <span class="mrmeta">${qz.by ? 'By ' + esc(qz.by) + ' · ' : ''}${tp && NAMES[tp] ? esc(NAMES[tp]) + ' · ' : ''}${qs.length} questions. ${scores[t] ? 'Your best: ' + scores[t].best + '/' + scores[t].total + '.' : 'Pick one answer for each.'}</span></div></section>
+      <div class="wrap qzpage up" style="--tc:${color(tp)}"><p class="mrback rowf"><a href="#quizzes">← All quizzes</a>${qz.tools || ''}</p>${qz.desc ? `<p>${esc(qz.desc)}</p>` : ''}
+      <form id="qzf">${qs.map((x, i) => `<fieldset class="qzq" data-i="${i}"><legend><span>${i + 1}</span>${esc(x.q)}</legend>
+        ${x.o.map((o, k) => `<label class="qzo"><input type="radio" name="q${i}" value="${k}"><span>${esc(o.x)}</span></label>`).join('')}<p class="qzwhy" hidden></p></fieldset>`).join('')}
+      <div class="row"><button class="btn pri" type="submit">Check my answers</button><span class="status" id="qzst" role="status"></span></div></form>
+      <div id="qzres"></div></div>`;
+    $('#qzf').onsubmit = async e => {
+      e.preventDefault();
+      const picks = qs.map((x, i) => { const r = document.querySelector(`input[name=q${i}]:checked`); return r ? +r.value : -1; });
+      const miss = picks.indexOf(-1);
+      if (miss >= 0) { $('#qzst').textContent = `Answer question ${miss + 1} first.`; document.querySelector(`[data-i="${miss}"]`).scrollIntoView({behavior: 'smooth', block: 'center'}); return; }
+      let got = 0;
+      qs.forEach((x, i) => {
+        const fs = document.querySelector(`[data-i="${i}"]`), ok = x.o[picks[i]].ok; if (ok) got++;
+        fs.classList.add(ok ? 'right' : 'wrong'); fs.querySelectorAll('input').forEach(r => r.disabled = true);
+        fs.querySelectorAll('.qzo').forEach((l, k) => { if (x.o[k].ok) l.classList.add('ans'); });
+        const w = fs.querySelector('.qzwhy'); w.hidden = false; w.innerHTML = `<b>${ok ? '✓ Correct.' : '✗ Not quite.'}</b> ${esc(x.why)}`;
+      });
+      const best = Math.max(got, (scores[t] || {}).best || 0);
+      await saveScore(t, got, qs.length);
+      $('#qzf .row').remove();
+      const msg = got === qs.length ? 'Perfect score!' : got >= qs.length * 0.7 ? 'Nice work.' : 'Read the explanations and try again.';
+      $('#qzres').innerHTML = `<section class="upcard qzscore"><h2>You scored ${got}/${qs.length}</h2><p>${msg} ${best > got ? `Your best is ${best}/${qs.length}.` : ''}</p>
+        <div class="rowf"><button class="btn pri" id="qzagain">Try again</button>${tp && NAMES[tp] ? `<a class="btn ghost" href="#topic-${tp}">${esc(NAMES[tp])} sessions</a>` : ''}<a class="btn ghost" href="#quizzes">All quizzes</a></div>
+        ${uid ? '' : '<p class="small">Sign in to save your scores to your account.</p>'}</section>`;
+      $('#qzagain').onclick = () => { run(qz); scrollTo(0, 0); };
+      $('#qzres').scrollIntoView({behavior: 'smooth', block: 'center'});
+    };
+  }
+
+  /* Coach quizzes: quizzes/<uid>/q/<id>, read by everyone. */
+  const cq = new Map(), cqSubs = new Map(); let cqLoaded = false, cqTop = null;
+  function loadCQ() {
+    if (cqTop || !S() || !S().db) return;
+    cqTop = S().db.collection('quizzes').onSnapshot(sn => {
+      sn.docs.forEach(d => {
+        if (cqSubs.has(d.id)) return;
+        cqSubs.set(d.id, S().db.collection('quizzes/' + d.id + '/q').onSnapshot(s2 => {
+          cq.set(d.id, s2.docs.map(x => Object.assign({id: x.id, uid: d.id}, x.data())).filter(x => Array.isArray(x.qs)));
+          done();
+        }, () => { cq.set(d.id, cq.get(d.id) || []); done(); }));
+      });
+      const ids = sn.docs.map(d => d.id);
+      function done() { if (ids.every(i => cq.has(i))) { cqLoaded = true; if (location.hash === '#quizzes') views.quizzes(); } }
+      done();
+    }, () => { cqLoaded = true; });
+  }
+
   G.views = G.views || {};
   G.views.portal = () => views.portal();
-  G.views.quizzes = h => h.startsWith('quiz-') ? views.quiz(h.slice(5)) : views.quizzes();
-  if (/^#(portal|quizzes|quiz-)/.test(location.hash)) setTimeout(() => A() && A().route(), 0);
+  G.views.quizzes = h => { loadCQ(); return h === 'quiz-new' ? views.build() : h.startsWith('quiz-edit-') ? views.build(h.slice(10)) : h.startsWith('cquiz-') ? views.cquiz(h.slice(6)) : h.startsWith('quiz-') ? views.quiz(h.slice(5)) : views.quizzes(); };
+  if (/^#(portal|quizzes|c?quiz-)/.test(location.hash)) setTimeout(() => A() && A().route(), 0);
   window.GKQuiz = {topics: Object.keys(Q), count: t => (Q[t] || []).length};
 })();

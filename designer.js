@@ -348,6 +348,7 @@ async function toH264(file, dur, onProgress) {
   if (!blob.size) throw new Error('Could not convert that clip. Try recording with Camera → Formats → Most Compatible.');
   return new File([blob], file.name.replace(/\.\w+$/, '') + '.mp4', {type: 'video/mp4'});
 }
+window.GKClip = {isHEVC, canConvert, toH264, HEVC_TIP};
 
 /* ---------- editor ---------- */
 function blockHTML(b, path, i, isGame, kind) {

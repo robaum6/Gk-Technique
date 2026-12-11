@@ -299,11 +299,13 @@ function key() {
 const findS = h => ALL().find(x => x.id === h) || (h.startsWith('up-') && (G.mine || []).find(x => x.id === h));
 function route(keep) {
   const h = location.hash.slice(1) || 'home';
+  const keeper = !!(window.GKRole && GKRole.get() === 'keeper');
+  if (keeper && h === 'home') { location.replace('#portal'); return; }   // a goalkeeper's home page is their portal
   const s0 = findS(h);
   const oneH = h === 'one' || h.startsWith('one-topic-');
   if (oneH || (s0 && isOne(s0))) G.newFmt = 'one'; else if (h === 'home' || h === 'group' || h.startsWith('topic-') || s0) G.newFmt = '';
-  const sec = h === 'principles' || h === 'key' || h === 'upload' || h === 'tactics' || h === 'account' || h === 'library' || h === 'favorites' || h === 'portal' ? h : h === 'quizzes' || h.startsWith('quiz-') ? 'quizzes' : h === 'matches' || h.startsWith('match-') ? 'matches' : h === 'coaches' || h.startsWith('coach-') ? 'coaches' : oneH ? 'one' : h.startsWith('design') ? 'design' : s0 && isOne(s0) ? 'one' : h === 'home' ? 'home' : 'group';
-  document.querySelectorAll('nav.views a').forEach(a => a.setAttribute('aria-current', a.getAttribute('href') === '#' + sec ? 'page' : 'false'));
+  const sec = h === 'principles' || h === 'key' || h === 'upload' || h === 'tactics' || h === 'account' || h === 'library' || h === 'favorites' || h === 'portal' ? h : h === 'quizzes' || h.startsWith('quiz-') || h.startsWith('cquiz-') ? 'quizzes' : h === 'matches' || h.startsWith('match-') ? 'matches' : h === 'coaches' || h.startsWith('coach-') ? 'coaches' : oneH ? 'one' : h.startsWith('design') ? 'design' : s0 && isOne(s0) ? 'one' : h === 'home' ? 'home' : 'group';
+  document.querySelectorAll('nav.views a').forEach(a => a.setAttribute('aria-current', a.getAttribute('href') === '#' + (keeper && sec === 'portal' ? 'home' : sec) ? 'page' : 'false'));
   const s = findS(h);
   if (window.GKRole && GKRole.get() === 'keeper' && (h === 'upload' || h === 'design' || h.startsWith('design-') || h.startsWith('edit-'))) {
     $('#view').innerHTML = `<div class="wrap page up"><h1>Design a session</h1><p>Designing and publishing sessions is for coach accounts. As a goalkeeper you can browse every session, save favorites, analyse your matches and take the quizzes.</p>
@@ -315,7 +317,7 @@ function route(keep) {
   else if (h === 'account' && G.views && G.views.account) G.views.account();
   else if (h === 'favorites' && G.views && G.views.favorites) G.views.favorites();
   else if (h === 'portal' && G.views && G.views.portal) G.views.portal();
-  else if ((h === 'quizzes' || h.startsWith('quiz-')) && G.views && G.views.quizzes) G.views.quizzes(h);
+  else if ((h === 'quizzes' || h.startsWith('quiz-') || h.startsWith('cquiz-')) && G.views && G.views.quizzes) G.views.quizzes(h);
   else if ((h === 'matches' || h.startsWith('match-')) && G.views && G.views.matches) G.views.matches(h);
   else if ((h === 'coaches' || h.startsWith('coach-')) && G.views && G.views.coaches) G.views.coaches(h); else if (h === 'principles') principles(); else if (h === 'key') key();
   else if (h === 'upload') { location.replace('#design'); return; }

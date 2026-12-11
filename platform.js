@@ -242,14 +242,15 @@ window.GKAuth = {
     const u = current.uid, rows = async p => { try { return (await getDocs(fcol(fs, p))).docs.map(d => Object.assign({id: d.id}, d.data())); } catch (e) { return []; } };
     return {exported: new Date().toISOString(), account: {name: current.displayName || '', email: current.email || '', signIn: (current.providerData[0] || {}).providerId || ''},
       publicSessions: await rows('lib/' + u + '/s'), privateSessions: await rows('priv/' + u + '/s'),
-      drafts: (await rows('data/users/' + u)).filter(d => d.id !== 'lists'), tacticsBoards: await rows('data/users/' + u + '/lists/boards'), favorites: await rows('data/users/' + u + '/lists/favs'), matchReviews: await rows('data/users/' + u + '/lists/matches'), quizScores: await rows('data/users/' + u + '/lists/quiz'), preferences: await rows('data/users/' + u + '/lists/prefs')};
+      drafts: (await rows('data/users/' + u)).filter(d => d.id !== 'lists'), tacticsBoards: await rows('data/users/' + u + '/lists/boards'), favorites: await rows('data/users/' + u + '/lists/favs'), matchReviews: await rows('data/users/' + u + '/lists/matches'), quizScores: await rows('data/users/' + u + '/lists/quiz'), myQuizzes: await rows('quizzes/' + u + '/q'), preferences: await rows('data/users/' + u + '/lists/prefs')};
   },
   // Deletes the coach's sessions, drafts, boards, uploads and profile, then the sign-in account itself.
   deleteAccount: async () => {
     if (!current) throw new Error('Sign in first.');
     const u = current.uid, wipe = async p => { try { for (const d of (await getDocs(fcol(fs, p))).docs) await deleteDoc(d.ref); } catch (e) {} };
     await wipe('lib/' + u + '/s'); await wipe('priv/' + u + '/s'); await wipe('data/users/' + u + '/lists/boards'); await wipe('data/users/' + u + '/lists/favs'); await wipe('data/users/' + u + '/lists/matches'); await wipe('data/users/' + u + '/lists/quiz'); await wipe('data/users/' + u + '/lists/prefs'); await wipe('data/users/' + u);
-    for (const p of ['lib/' + u, 'req/' + u, 'profiles/' + u, 'users/' + u]) { try { await deleteDoc(fdoc(fs, p)); } catch (e) {} }
+    await wipe('quizzes/' + u + '/q');
+    for (const p of ['quizzes/' + u, 'lib/' + u, 'req/' + u, 'profiles/' + u, 'users/' + u]) { try { await deleteDoc(fdoc(fs, p)); } catch (e) {} }
     try { const all = await listAll(sref(storage, 'uploads/' + u)); for (const it of all.items) { try { await deleteObject(it); } catch (e) {} } } catch (e) {}
     try { localStorage.removeItem('gkCoachName'); } catch (e) {}
     holdReload = true;
