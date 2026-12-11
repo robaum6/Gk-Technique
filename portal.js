@@ -79,12 +79,17 @@
   const color = id => (G.topics.find(t => t.id === id) || {}).color || 'var(--navy)';
 
   /* ---------- account: role and scores ---------- */
-  let uid = null, role = 'coach', scores = {}, subs = [];
+  let uid = null, role = 'coach', scores = {}, subs = [], profile = {};
   const LS = 'gkQuiz', PEND = 'gkRolePending';
   const lsGet = k => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } };
   const lsSet = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
   const base = () => 'data/users/' + uid + '/lists/';
-  const announce = () => document.dispatchEvent(new Event('gk-role'));
+  const announce = () => {
+    document.body.classList.toggle('keeper', role === 'keeper');
+    document.dispatchEvent(new Event('gk-role'));
+    // Goalkeepers can't design sessions: send them away from the designer if they land there.
+    if (role === 'keeper' && /^#(design|edit-|upload)/.test(location.hash) && A()) A().route();
+  };
   function rerender() { const h = location.hash.slice(1); if (h === 'portal' || h === 'quizzes') views[h](); }
 
   setInterval(() => {
@@ -93,7 +98,9 @@
     const me = st.db && st.me ? st.me : null;
     if (me === uid) return;
     uid = me; subs.forEach(u => { try { u(); } catch (e) {} }); subs = [];
+    profile = {};
     if (!uid) { role = 'coach'; scores = lsGet(LS) || {}; announce(); rerender(); return; }
+    subs.push(st.db.doc(base() + 'prefs/profile').onSnapshot(d => { profile = d.exists ? d.data() : {}; document.dispatchEvent(new Event('gk-profile')); rerender(); }, () => {}));
     role = lsGet('gkRole:' + uid) || 'coach'; announce();
     subs.push(st.db.doc(base() + 'prefs/me').onSnapshot(async d => {
       const pend = lsGet(PEND);
@@ -124,7 +131,11 @@
     scores[t] = v;
     if (uid) { try { await S().db.doc(base() + 'quiz/' + t).set(v); } catch (e) {} } else lsSet(LS, scores);
   }
-  window.GKRole = {get: () => role, set: setRole, pending: r => lsSet(PEND, r)};
+  async function saveProfile(p) {
+    const clean = {club: String(p.club || '').slice(0, 80), age: String(p.age || '').slice(0, 20), yrs: String(p.yrs || '').slice(0, 20), foot: String(p.foot || '').slice(0, 10), goals: String(p.goals || '').slice(0, 500), at: Date.now()};
+    await S().db.doc(base() + 'prefs/profile').set(clean); profile = clean;
+  }
+  window.GKRole = {get: () => role, set: setRole, pending: r => lsSet(PEND, r), get profile() { return profile; }, saveProfile};
 
   /* ---------- pages ---------- */
   const scoreTxt = t => { const s = scores[t]; return s ? `Best ${s.best}/${s.total}` : 'Not taken yet'; };
@@ -146,9 +157,10 @@
       }
       const name = ((window.GKAuth && GKAuth.user && GKAuth.user.displayName) || '').split(' ')[0];
       $('#view').innerHTML = `<section class="hero compact"><div class="wrap"><h1>${name ? 'Hi ' + esc(name) : 'Player portal'}</h1>
-        <span class="mrmeta">Your goalkeeper portal: match analysis, quizzes and your favorite sessions.</span></div></section>
+        <span class="mrmeta">${esc([profile.club, profile.age, profile.yrs ? profile.yrs + (/^\d+$/.test(profile.yrs) ? (profile.yrs === '1' ? ' year' : ' years') + ' in goal' : '') : ''].filter(Boolean).join(' · ') || 'Your goalkeeper portal: match analysis, quizzes and your favorite sessions.')}</span></div></section>
         <div class="wrap qzpage up">
         ${role === 'keeper' ? '' : '<p class="small ppnote">This page is built for goalkeepers. To use it as your home page, switch your account to Goalkeeper in <a href="#account">Settings</a>.</p>'}
+        ${profile.goals ? `<section class="upcard ppgoals"><h2>My goals this season</h2><p>${esc(profile.goals)}</p><p class="small"><a href="#account">Edit in Settings</a></p></section>` : role === 'keeper' ? '<p class="small ppnote"><a href="#account">Add your club, age group and goals for the season in Settings →</a></p>' : ''}
         <div class="qzgrid">
           <a class="qzcard" href="#matches" style="--tc:var(--navy)"><b>Analyse my match</b><span>Upload your clips and AI logs every save, cross and 1v1</span></a>
           <a class="qzcard" href="#quizzes" style="--tc:var(--cr)"><b>Quizzes</b><span>${Object.keys(Q).filter(t => scores[t]).length} of ${Object.keys(Q).length} taken</span></a>

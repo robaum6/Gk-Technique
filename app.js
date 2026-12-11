@@ -305,6 +305,11 @@ function route(keep) {
   const sec = h === 'principles' || h === 'key' || h === 'upload' || h === 'tactics' || h === 'account' || h === 'library' || h === 'favorites' || h === 'portal' ? h : h === 'quizzes' || h.startsWith('quiz-') ? 'quizzes' : h === 'matches' || h.startsWith('match-') ? 'matches' : h === 'coaches' || h.startsWith('coach-') ? 'coaches' : oneH ? 'one' : h.startsWith('design') ? 'design' : s0 && isOne(s0) ? 'one' : h === 'home' ? 'home' : 'group';
   document.querySelectorAll('nav.views a').forEach(a => a.setAttribute('aria-current', a.getAttribute('href') === '#' + sec ? 'page' : 'false'));
   const s = findS(h);
+  if (window.GKRole && GKRole.get() === 'keeper' && (h === 'upload' || h === 'design' || h.startsWith('design-') || h.startsWith('edit-'))) {
+    $('#view').innerHTML = `<div class="wrap page up"><h1>Design a session</h1><p>Designing and publishing sessions is for coach accounts. As a goalkeeper you can browse every session, save favorites, analyse your matches and take the quizzes.</p>
+      <p class="rowf"><a class="btn pri" href="#portal">Go to my portal</a><a class="btn ghost" href="#group">Browse sessions</a></p><p class="small">Are you a coach? Change your account type in <a href="#account">Settings</a>.</p></div>`;
+    if (!keep) scrollTo(0, 0); return;
+  }
   if (s) session(s);
   else if (h === 'library' && G.views && G.views.library) G.views.library();
   else if (h === 'account' && G.views && G.views.account) G.views.account();

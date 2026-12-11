@@ -34,40 +34,42 @@
       $('#acsign').onclick = () => window.GKSignIn && window.GKSignIn();
       bindTheme(); return;
     }
-    const prov = A.provider, google = prov === 'google.com';
+    const prov = A.provider, google = prov === 'google.com', keeper = !!(window.GKRole && GKRole.get() === 'keeper');
+    shownRole = keeper ? 'keeper' : 'coach';
     v.innerHTML = `<div class="wrap page up acct-page"><h1>Settings</h1>
       <section><h2>Profile</h2>
-        <label class="stack" for="acname"><b>Your name</b> <span class="small">Shown as "by …" on the sessions you publish.</span></label>
+        <label class="stack" for="acname"><b>Your name</b> <span class="small">${keeper ? 'Shown on your portal and match analyses.' : 'Shown as "by …" on the sessions you publish.'}</span></label>
         <div class="rowf"><input id="acname" maxlength="80" value="${esc(u.displayName || '')}" autocomplete="name"><button class="btn" id="acnamego">Save name</button></div>
         <p class="status" id="acnamest" role="status"></p>
         <dl class="kv"><dt>Email</dt><dd>${esc(u.email || '')}${u.email ? (A.emailVerified ? ' · confirmed' : ' · <b>not confirmed</b>') : ''}</dd>
         <dt>Signed in with</dt><dd>${google ? 'Google' : 'Email and password'}</dd>
         <dt>Account type</dt><dd>${A.isOwner ? 'Program owner · ' : ''}<select id="acrole" aria-label="Account type"><option value="coach">Coach</option><option value="keeper"${window.GKRole && GKRole.get() === 'keeper' ? ' selected' : ''}>Goalkeeper</option></select> <span class="small" id="acrolest" role="status"></span></dd>
-        <dt>Verified coach</dt><dd id="acver">Checking…</dd></dl>
+        ${keeper ? '' : '<dt>Verified coach</dt><dd id="acver">Checking…</dd>'}</dl>
         ${u.email && !A.emailVerified ? '<div class="rowf"><button class="btn" id="acconf">Send confirmation email</button><button class="btn ghost" id="acconf2">I\'ve confirmed it</button></div><p class="status" id="acconfst" role="status"></p>' : ''}
       </section>
-      <section id="acprof"><h2>Public coach profile</h2><p>Loading…</p></section>
+      ${keeper ? playerBox() : '<section id="acprof"><h2>Public coach profile</h2><p>Loading…</p></section>'}
       ${themeBox}
       <section><h2>Password</h2>
         ${google ? '<p>You sign in with Google, so there\'s no separate password here. Manage it in your Google account.</p>'
           : `<p>We'll email a link to <b>${esc(u.email)}</b> to set a new password.</p><p><button class="btn" id="acpw">Email me a password reset link</button></p><p class="status" id="acpwst" role="status"></p>`}
       </section>
       <section><h2>Your data</h2>
-        <p>Download a copy of everything you've saved: published and private sessions, drafts and tactics boards.</p>
-        <p class="rowf"><button class="btn" id="acexp">Download my data</button><a class="btn ghost" href="#library">My library</a><a class="btn ghost" href="#tactics">My tactics boards</a></p>
+        <p>Download a copy of everything you've saved: ${keeper ? 'match analyses, quiz scores, favorites and your player profile' : 'published and private sessions, drafts and tactics boards'}.</p>
+        <p class="rowf"><button class="btn" id="acexp">Download my data</button>${keeper ? '<a class="btn ghost" href="#portal">My portal</a><a class="btn ghost" href="#matches">Match analysis</a>' : '<a class="btn ghost" href="#library">My library</a><a class="btn ghost" href="#tactics">My tactics boards</a>'}</p>
         <p class="status" id="acexpst" role="status"></p>
       </section>
       <section><h2>Sign out</h2><p><button class="btn" id="acout">Sign out on this device</button></p></section>
       <section class="danger"><h2>Delete account</h2>
-        <p>Permanently deletes your account, every session you've published or saved privately, your drafts, tactics boards and uploaded files. This can't be undone.</p>
+        <p>${keeper ? 'Permanently deletes your account, match analyses and uploaded videos, quiz scores, favorites and player profile.' : 'Permanently deletes your account, every session you\'ve published or saved privately, your drafts, tactics boards and uploaded files.'} This can't be undone.</p>
         <label for="acdel">Type <b>DELETE</b> to confirm</label>
         <div class="rowf"><input id="acdel" autocomplete="off" autocapitalize="characters"><button class="btn danger" id="acdelgo" disabled>Delete my account</button></div>
         <p class="status" id="acdelst" role="status"></p>
       </section></div>`;
     bindTheme();
-    profileBox(u);
-    A.verified().then(ok => { const el = $('#acver'); if (el) el.innerHTML = ok ? '✓ Verified' : 'Not yet. <a href="#design">Request it on Design a session</a>'; });
-    const rs = $('#acrole'); if (rs) rs.onchange = async () => { try { await GKRole.set(rs.value); said('acrolest', rs.value === 'keeper' ? 'Saved. Your menu now shows My portal.' : 'Saved.'); } catch (e) { said('acrolest', errOf(e), true); } };
+    if (keeper) bindPlayer(); else profileBox(u);
+    if (roleMsg) { said('acrolest', roleMsg); roleMsg = ''; }
+    if (!keeper) A.verified().then(ok => { const el = $('#acver'); if (el) el.innerHTML = ok ? '✓ Verified' : 'Not yet. <a href="#design">Request it on Design a session</a>'; });
+    const rs = $('#acrole'); if (rs) rs.onchange = async () => { roleMsg = rs.value === 'keeper' ? 'Saved. Your menu now shows My portal.' : 'Saved.'; try { await GKRole.set(rs.value); } catch (e) { roleMsg = ''; said('acrolest', errOf(e), true); } };
     $('#acnamego').onclick = async () => { const b = $('#acnamego'); b.disabled = true; try { await A.rename($('#acname').value); said('acnamest', 'Saved.'); } catch (e) { said('acnamest', errOf(e), true); } b.disabled = false; };
     const c1 = $('#acconf'), c2 = $('#acconf2');
     if (c1) c1.onclick = async () => { try { await A.sendVerify(); said('acconfst', 'Sent. Open the link in the email, then click "I\'ve confirmed it".'); } catch (e) { said('acconfst', errOf(e), true); } };
@@ -80,7 +82,7 @@
         const data = await A.exportData(), blob = new Blob([JSON.stringify(data, null, 2)], {type: 'application/json'});
         const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'GK Technique data ' + new Date().toISOString().slice(0, 10) + '.json';
         document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-        said('acexpst', `Downloaded: ${data.publicSessions.length} public and ${data.privateSessions.length} private sessions, ${data.drafts.length} drafts, ${data.tacticsBoards.length} boards.`);
+        said('acexpst', keeper ? `Downloaded: ${data.matchReviews.length} match analyses, ${data.quizScores.length} quiz scores, ${data.favorites.length} favorites.` : `Downloaded: ${data.publicSessions.length} public and ${data.privateSessions.length} private sessions, ${data.drafts.length} drafts, ${data.tacticsBoards.length} boards.`);
       } catch (e) { said('acexpst', errOf(e), true); }
     };
     $('#acout').onclick = () => A.signOut();
@@ -90,6 +92,32 @@
       if (del.value.trim().toUpperCase() !== 'DELETE') return;
       dgo.disabled = true; said('acdelst', 'Deleting everything…');
       try { await A.deleteAccount(); } catch (e) { dgo.disabled = false; said('acdelst', errOf(e), true); }
+    };
+  }
+  /* ---------- Player profile (goalkeepers; private to them) ---------- */
+  let shownRole = '', roleMsg = '';
+  const AGES = ['', 'U8', 'U9', 'U10', 'U11', 'U12', 'U13', 'U14', 'U15', 'U16', 'U17', 'U18', 'U19', 'College', 'Adult'];
+  function playerBox() {
+    const p = (window.GKRole && GKRole.profile) || {};
+    const sel = (id, opts, val) => `<select id="${id}">${opts.map(([v, t]) => `<option value="${esc(v)}"${v === (val || '') ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
+    return `<section id="acplayer"><h2>Player profile</h2><p class="small">Private to you. Shown at the top of your portal.</p>
+      <div class="mrgrid">
+        <label class="stack" for="ppclub"><b>Club or team</b><input id="ppclub" maxlength="80" value="${esc(p.club || '')}" placeholder="e.g. Raleigh FC U14"></label>
+        <label class="stack" for="ppage"><b>Age group</b>${sel('ppage', AGES.map(a => [a, a || 'Choose…']), p.age)}</label>
+        <label class="stack" for="ppyrs"><b>Years in goal</b><input id="ppyrs" maxlength="20" inputmode="numeric" value="${esc(p.yrs || '')}" placeholder="e.g. 3"></label>
+        <label class="stack" for="ppfoot"><b>Stronger foot</b>${sel('ppfoot', [['', 'Choose…'], ['Right', 'Right'], ['Left', 'Left'], ['Both', 'Both']], p.foot)}</label>
+      </div>
+      <label class="stack" for="ppgoals"><b>My goals this season</b> <span class="small">Up to 500 characters.</span></label>
+      <textarea id="ppgoals" maxlength="500" rows="3" placeholder="e.g. Come for more crosses, improve my distribution with my left foot">${esc(p.goals || '')}</textarea>
+      <div class="row"><button class="btn pri" id="ppsave">Save profile</button><span class="status" id="ppst" role="status"></span></div></section>`;
+  }
+  function bindPlayer() {
+    const box = $('#acplayer'); box.addEventListener('input', () => { box.dataset.dirty = '1'; });
+    $('#ppsave').onclick = async () => {
+      const b = $('#ppsave'); b.disabled = true;
+      try { await GKRole.saveProfile({club: $('#ppclub').value.trim(), age: $('#ppage').value, yrs: $('#ppyrs').value.trim(), foot: $('#ppfoot').value, goals: $('#ppgoals').value.trim()}); said('ppst', 'Saved.'); }
+      catch (e) { said('ppst', errOf(e), true); }
+      b.disabled = false;
     };
   }
   /* ---------- Public coach profile ---------- */
@@ -169,6 +197,12 @@
   // Redraw only when someone signs in or out, not on every profile change.
   let lastUid = null;
   document.addEventListener('gk-auth', () => { const u = window.GKAuth && window.GKAuth.user, id = u ? u.uid : ''; if (id === lastUid) return; lastUid = id; if (location.hash === '#account') view(); });
-  document.addEventListener('gk-role', () => { const r = document.querySelector('#acrole'); if (r && window.GKRole && document.activeElement !== r) r.value = GKRole.get(); });
+  document.addEventListener('gk-profile', () => {
+    const box = $('#acplayer'); if (!box || box.dataset.dirty) return;
+    const p = GKRole.profile || {};
+    [['ppclub', 'club'], ['ppage', 'age'], ['ppyrs', 'yrs'], ['ppfoot', 'foot'], ['ppgoals', 'goals']].forEach(([id, k]) => { const el = $('#' + id); if (el) el.value = p[k] || ''; });
+  });
+  // Redraw when the account type loads or changes, so goalkeepers see the player version.
+  document.addEventListener('gk-role', () => { if (location.hash === '#account' && window.GKRole && document.querySelector('#acrole') && GKRole.get() !== shownRole) view(); });
   if (location.hash === '#account' && window.GKapp) setTimeout(() => window.GKapp.route && window.GKapp.route(), 0);
 })();

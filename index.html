@@ -446,6 +446,7 @@ nav.views a.upnav.dsn[aria-current=page]{background:#ffb703;color:#0e2240}
 .cpspec{border:0;padding:0;margin:4px 0;display:flex;flex-wrap:wrap;gap:6px 16px}.cpspec label{display:flex;gap:6px;align-items:center}.cpspec input{width:18px!important;height:18px;min-height:0}
 @media(max-width:600px){.cpage{flex-direction:column;align-items:flex-start}.cprof .kv{grid-template-columns:1fr}.cprof .kv dd{margin-bottom:8px}}
 @media(max-width:480px){nav.views{gap:2px!important}nav.views a{padding:6px 8px!important;font-size:14px!important;min-height:40px!important}nav.views .acct .acctbtn{min-height:36px;padding:4px 12px}}
+body.keeper a[href^="#design"],body.keeper a[href^="#edit-"],body.keeper .hband2,body.keeper .onebar a{display:none!important}
 </style>
 <footer>Goalkeeper session plans by topic and level. Adjust distances and service to suit your group.</footer>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
