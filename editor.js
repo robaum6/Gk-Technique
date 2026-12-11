@@ -164,30 +164,49 @@ function overlay({X, Y, z}) {
     const mx = (a.x1 + a.x2) / 2, my = (a.y1 + a.y2) / 2, L = Math.hypot(a.x2 - a.x1, a.y2 - a.y1) || 1, nx = -(a.y2 - a.y1) / L, ny = (a.x2 - a.x1) / L;
     const b = a.bend != null ? a.bend : a.k === 'h' ? 4 : 0, cx = mx + nx * b, cy = my + ny * b;
     const on = sel && sel.t === 'a' && sel.i === i;
-    o += `<path d="M${X(a.x1)} ${Y(a.y1)} Q${X(cx)} ${Y(cy)} ${X(a.x2)} ${Y(a.y2)}" stroke="${on ? '#ffb703' : 'transparent'}" stroke-width="${on ? 2 * z : 14 * z}" stroke-opacity="${on ? .9 : 0}" fill="none" ${on ? `stroke-dasharray="${4 * z} ${3 * z}"` : ''} data-hit="a${i}" style="pointer-events:stroke"/>`;
-    if (!on) o += `<path d="M${X(a.x1)} ${Y(a.y1)} Q${X(cx)} ${Y(cy)} ${X(a.x2)} ${Y(a.y2)}" stroke="transparent" stroke-width="${14 * z}" fill="none" data-hit="a${i}" style="pointer-events:stroke"/>`;
+    o += `<path d="M${X(a.x1)} ${Y(a.y1)} Q${X(cx)} ${Y(cy)} ${X(a.x2)} ${Y(a.y2)}" stroke="${on ? '#ffb703' : 'transparent'}" stroke-width="${on ? 2 * z : 11 * z}" stroke-opacity="${on ? .9 : 0}" fill="none" ${on ? `stroke-dasharray="${4 * z} ${3 * z}"` : ''} data-hit="a${i}" style="pointer-events:stroke"/>`;
+    if (!on) o += `<path d="M${X(a.x1)} ${Y(a.y1)} Q${X(cx)} ${Y(cy)} ${X(a.x2)} ${Y(a.y2)}" stroke="transparent" stroke-width="${11 * z}" fill="none" data-hit="a${i}" style="pointer-events:stroke"/>`;
     if (on) {
       o += `<circle cx="${X(a.x1)}" cy="${Y(a.y1)}" r="${5 * z}" fill="#ffb703" stroke="#0b1320" stroke-width="${1.2 * z}" data-hit="s${i}"/>`;
       o += `<circle cx="${X(a.x2)}" cy="${Y(a.y2)}" r="${5 * z}" fill="#ffb703" stroke="#0b1320" stroke-width="${1.2 * z}" data-hit="e${i}"/>`;
     }
   });
+  // Each item's tap/drag area follows its drawn shape, with a small margin so it is still easy to hit on a phone.
+  const dash = `fill="none" stroke="#ffb703" stroke-width="${1.1 * z}" stroke-dasharray="${2.2 * z} ${1.8 * z}" pointer-events="none"`;
+  const shape = (it, extra) => {
+    const x = X(it.x), y = Y(it.y), rot = +it.a || 0;
+    const circ = r => `<circle cx="${x}" cy="${y}" r="${r}" ${extra}/>`;
+    const rect = (l, t, w, h, deg = 0) => `<rect transform="translate(${x} ${y}) rotate(${deg})" x="${l}" y="${t}" width="${w}" height="${h}" rx="${1.5 * z}" ${extra}/>`;
+    switch (it.k) {
+      case 'K': case 'S': case 'A': case 'D': return circ(9.6 * z);                       // player disc r 8.2
+      case 'B': return circ(5 * z);                                                         // ball r 2.6
+      case 'P': return circ(5 * z);                                                         // pole r 3
+      case 'Q': return circ(6.8 * z);                                                       // step badge r 5.6
+      case 'O': return `<ellipse cx="${x}" cy="${y}" rx="${5 * z}" ry="${3.8 * z}" ${extra}/>`; // flat dot 3.6 x 2.4
+      case 'C': return rect(-4 * z, -4.6 * z, 8 * z, 7.8 * z);                              // cone
+      case 'M': return rect(-5.2 * z, -10.6 * z, 10.4 * z, 18.3 * z);                       // mannequin
+      case 'H': return rect(-10 * z, -4 * z, 20 * z, 8 * z, rot);                           // hurdle, turns with it
+      case 'T': { const w = Math.max(10, String(it.text || '').length * 3.9 + 4) * z; return rect(-w / 2, -7 * z, w, 9.5 * z); }
+      case 'G': case 'N': {                                                                 // goals: frame and net
+        const gw = it.k === 'G' ? 8 : 4, gd = it.k === 'G' ? 2 : 1.2, pad = 0.35;
+        return rect(X(-gw / 2 - pad), Y(-gd - pad), X(gw + 2 * pad), Y(gd + 2 * pad), rot);
+      }
+      default: return circ(7 * z);
+    }
+  };
   m.items.forEach((it, i) => {
     const on = sel && sel.t === 'i' && sel.i === i;
-    const r = it.k === 'G' ? 4.6 : it.k === 'N' ? 2.6 : it.k === 'T' ? 2.4 : 1.3;
-    if (it.k === 'L' || it.k === 'Z') {
-      o += `<line x1="${X(it.x)}" y1="${Y(it.y)}" x2="${X(it.x2)}" y2="${Y(it.y2)}" stroke="${on ? '#ffb703' : 'transparent'}" stroke-width="${12 * z}" stroke-opacity="${on ? .5 : 0}" data-hit="i${i}" style="pointer-events:stroke"/>`;
+    if (it.k === 'L') {
+      o += `<line x1="${X(it.x)}" y1="${Y(it.y)}" x2="${X(it.x2)}" y2="${Y(it.y2)}" stroke="${on ? '#ffb703' : 'transparent'}" stroke-width="${(on ? 3 : 9) * z}" stroke-opacity="${on ? .6 : 0}" data-hit="i${i}" style="pointer-events:stroke"/>`;
+      if (on) o += `<line x1="${X(it.x)}" y1="${Y(it.y)}" x2="${X(it.x2)}" y2="${Y(it.y2)}" stroke="transparent" stroke-width="${9 * z}" data-hit="i${i}" style="pointer-events:stroke"/>`;
+    } else if (it.k === 'Z') {
+      // Zones: grab them by their dashed border, so taps inside still reach players and the grass.
+      const zx = X(Math.min(it.x, it.x2)), zy = Y(Math.min(it.y, it.y2)), zw = X(Math.abs(it.x2 - it.x)), zh = Y(Math.abs(it.y2 - it.y));
+      if (on) o += `<rect x="${zx}" y="${zy}" width="${zw}" height="${zh}" rx="3" ${dash}/>`;
+      o += `<rect x="${zx}" y="${zy}" width="${zw}" height="${zh}" rx="3" fill="none" stroke="transparent" stroke-width="${8 * z}" data-hit="i${i}" style="pointer-events:stroke"/>`;
     } else {
-      if (it.k === 'G' || it.k === 'N') {
-        // Goals: the tap/drag area is the goal itself (frame and net), not a big circle around it.
-        const gw = it.k === 'G' ? 8 : 4, gd = it.k === 'G' ? 2 : 1.2, pad = 0.35;
-        const g = `transform="translate(${X(it.x)} ${Y(it.y)}) rotate(${+it.a || 0})"`;
-        if (on) o += `<rect ${g} x="${X(-gw / 2 - pad)}" y="${Y(-gd - pad)}" width="${X(gw + 2 * pad)}" height="${Y(gd + 2 * pad)}" fill="none" stroke="#ffb703" stroke-width="${1.1 * z}" stroke-dasharray="${2.2 * z} ${1.8 * z}" pointer-events="none"/>`;
-        o += `<rect ${g} x="${X(-gw / 2 - pad)}" y="${Y(-gd - pad)}" width="${X(gw + 2 * pad)}" height="${Y(gd + 2 * pad)}" fill="transparent" data-hit="i${i}"/>`;
-      } else {
-        const vr = 'KSAD'.includes(it.k) ? 9.9 * z : 7 * z;
-        if (on) o += `<circle cx="${X(it.x)}" cy="${Y(it.y)}" r="${vr}" fill="none" stroke="#ffb703" stroke-width="${1.1 * z}" stroke-dasharray="${2.2 * z} ${1.8 * z}" pointer-events="none"/>`;
-        o += `<circle cx="${X(it.x)}" cy="${Y(it.y)}" r="${Math.max(r * 10, 11 * z)}" fill="transparent" data-hit="i${i}"/>`;
-      }
+      if (on) o += shape(it, dash);
+      o += shape(it, `fill="transparent" data-hit="i${i}"`);
     }
   });
   if (ed.pend) o += `<circle cx="${X(ed.pend.x)}" cy="${Y(ed.pend.y)}" r="${4 * z}" fill="#ffb703"/>`;

@@ -78,7 +78,7 @@ function overlay({X, Y, z}) {
   let o = '<g>';
   T.ink.forEach((st, i) => { const d = 'M' + st.map(([x, y]) => X(x) + ' ' + Y(y)).join('L'); o += `<path d="${d}" fill="none" stroke="#0b1320" stroke-opacity=".45" stroke-width="${4.6 * z}" stroke-linecap="round" stroke-linejoin="round"/><path d="${d}" fill="none" stroke="#ffe14d" stroke-width="${2.4 * z}" stroke-linecap="round" stroke-linejoin="round"/><path d="${d}" fill="none" stroke="transparent" stroke-width="${16 * z}" data-k="${i}" style="pointer-events:${T.mode === 'erase' ? 'stroke' : 'none'}"/>`; });
   T.m.arrows.forEach((a, i) => { o += `<line x1="${X(a.x1)}" y1="${Y(a.y1)}" x2="${X(a.x2)}" y2="${Y(a.y2)}" stroke="transparent" stroke-width="${16 * z}" data-a="${i}" style="pointer-events:stroke"/>`; });
-  T.m.items.forEach((it, i) => { if (it.k === 'G') return; o += `<circle cx="${X(it.x)}" cy="${Y(it.y)}" r="${(it.k === 'B' ? 9 : 12) * z}" fill="transparent" data-i="${i}" style="cursor:${T.mode === 'erase' ? 'not-allowed' : 'grab'}"/>`; });
+  T.m.items.forEach((it, i) => { if (it.k === 'G') return; o += `<circle cx="${X(it.x)}" cy="${Y(it.y)}" r="${(it.k === 'B' ? 5.5 : 9.8) * z}" fill="transparent" data-i="${i}" style="cursor:${T.mode === 'erase' ? 'not-allowed' : 'grab'}"/>`; });
   if (T.drag && T.drag.kind === 'item' && T.drag.out) o += `<text x="0" y="${Y(50)}" text-anchor="middle" font-size="${16 * z}" font-weight="700" fill="#fff" stroke="#b91c1c" stroke-width="${4 * z}" paint-order="stroke">Drop here to remove</text>`;
   return o + '</g>';
 }
