@@ -18,7 +18,7 @@ const byCoach = new Map(), subs = new Map();
 const TOPICS = G.topics.map(t => t.id);
 const str = (v, n = 600) => typeof v === 'string' ? v.trim().slice(0, n) : '';
 const arr = (v, n = 20, m = 400) => Array.isArray(v) ? v.filter(x => typeof x === 'string' && x.trim()).slice(0, n).map(x => x.trim().slice(0, m)) : [];
-const dgs = v => typeof v === 'string' ? v.replace(/[^A-Za-z0-9 .;#\-\n]/g, '').slice(0, 4000) : '';
+const dgs = v => typeof v === 'string' ? v.replace(/[^A-Za-z0-9 .;#@\-\n]/g, '').slice(0, 4000) : '';
 const block = (b, isGame) => {
   if (!b || typeof b !== 'object') return null;
   const o = {name: str(b.name, 120) || (isGame ? 'In-goal activity' : 'Activity'), min: str(b.min, 40), setup: str(b.setup, 900), seq: arr(b.seq, 16, 500), reps: str(b.reps, 400), cp: arr(b.cp, 14, 300), dg: dgs(b.dg)};
@@ -179,7 +179,7 @@ Arrows: <type> x1 y1 x2 y2 [label] [bend]
   p pass or roll along the ground   s shot   h aerial ball: bubble, volley, throw, chip, cross
   r player run without the ball     g goalkeeper movement     d dribble
   label: one letter A-H, or #1, #2, #3 for numbers. bend: optional curve in yards (positive bows to the right of the direction of travel); 0 = straight. h arrows curve by 4 unless a bend is given.
-Start an arrow at the player's exact coordinates when it comes from a player, and end it at the target player's coordinates or at the target spot.
+Link each arrow to the player who plays or runs it by adding @ and their label at the end, e.g. "p 0 16.5 -7.6 6.6 C @S2", "r -13 12.4 -9.4 9.2 D @A1", "g -0.6 1.6 -3.4 3.6 E @GK". Start an arrow at the player's exact coordinates when it comes from a player, and end it at the target player's coordinates or at the target spot.
 Session-planner line styles: black dashed line = p; red solid line = r, or g when it is the goalkeeper moving; yellow dashed line = h (a served ball in the air), or g if it is clearly the goalkeeper's movement; wavy line = d; a struck ball at goal described as a shot = s.
 Use distances from the text when given ("S1 14-18 yards up and 5-8 yards wide" means about S 6.5 16 S1); otherwise estimate from the picture using the box lines. Draw every player, cone, pole, mannequin, hurdle and goal shown, and only the arrows shown in the picture, with the same letters or numbers.
 Example: G;K 0 1 GK;S 15 13 S1;S 0 16.5 S2;S -14 13 S3;C -11 10 r;p 14.2 12.4 1.2 1.8;p 0 2.2 0 15.2;p 0 16.5 -7.6 6.6;r -13 12.4 -9.4 9.2;g -0.6 1.6 -3.4 3.6`;

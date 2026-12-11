@@ -20,14 +20,14 @@ function diagram(src, uid, opts) {
   let V = 24, W = 24, top = -3, field = true, setW = 0, setV = 0, full = false, cx = 0, setT = 0;
   const items = [], arrows = [];
   for (const l of lines) {
-    const t = l.split(/\s+/), k = t[0], n = t.slice(1).map(Number);
+    const t0 = l.split(/\s+/), who = (t0.find(x => x[0] === '@') || '').slice(1), t = t0.filter(x => x[0] !== '@'), k = t[0], n = t.slice(1).map(Number);
     if (k === 'V') { V = n[0]; setV = 1; }
     else if (k === 'W') { W = n[0]; setW = 1; }
     else if (k === 'TOP') { top = n[0]; setT = 1; }
     else if (k === 'CX') cx = n[0] || 0;
     else if (k === 'FULL') full = true;
     else if (k === 'F') field = false;
-    else if ('psrgdh'.includes(k) && k.length === 1 && t.length >= 5) arrows.push({k, x1:n[0], y1:n[1], x2:n[2], y2:n[3], lab: t[5] && isNaN(n[4]) ? t[5].replace(/^#/, '') : '', bend: t[5] && isNaN(n[4]) ? (t[6] !== undefined ? +t[6] : null) : (t[5] !== undefined ? n[4] : null)});
+    else if ('psrgdh'.includes(k) && k.length === 1 && t.length >= 5) arrows.push({who, k, x1:n[0], y1:n[1], x2:n[2], y2:n[3], lab: t[5] && isNaN(n[4]) ? t[5].replace(/^#/, '') : '', bend: t[5] && isNaN(n[4]) ? (t[6] !== undefined ? +t[6] : null) : (t[5] !== undefined ? n[4] : null)});
     else items.push({k, n, t});
   }
   if (full && !setW && !setV) { W = 35; V = 104; if (!setT) top = -4; setW = setV = 1; }
@@ -66,7 +66,7 @@ function diagram(src, uid, opts) {
     g += `<path d="M${X(-gw / 2)} 0V${Y(-gd)}H${X(gw / 2)}V0" fill="none" stroke="#fff" stroke-width="1.1"/><line x1="${X(-gw / 2) - 1}" y1="0" x2="${X(gw / 2) + 1}" y2="0" stroke="#fff" stroke-width="2.8" stroke-linecap="round"/>`;
     return g + '</g>';
   };
-  const player = (x, y, fill, txt, lab, ring, tri) => { pts.push([x, y]); return `<g filter="url(#sh${uid})">${tri ? `<path d="M${X(x)} ${Y(y) + (tri === 'down' ? 10 : -10) * z}L${X(x) + 9.6 * z} ${Y(y) - (tri === 'down' ? 7 : -7) * z}H${X(x) - 9.6 * z}Z" fill="${fill}" stroke="${ring}" stroke-width="${1.4 * z}" stroke-linejoin="round"/>` : `<circle cx="${X(x)}" cy="${Y(y)}" r="${8.2 * z}" fill="${fill}" stroke="${ring}" stroke-width="${1.4 * z}"/>`}<text x="${X(x)}" y="${Y(y) + (tri === 'down' ? 0.8 : tri ? 4.2 : 2.6) * z}" text-anchor="middle" font-size="${(lab.length > 2 ? 5.6 : 7) * z}" font-weight="700" font-family="Barlow,Arial,sans-serif" fill="${txt}">${esc(lab)}</text></g>`; };
+  const player = (x, y, fill, txt, lab, ring, tri) => { pts.push([x, y]); return `<g filter="url(#sh${uid})" data-pl="${esc(lab)}" data-x="${x}" data-y="${y}">${tri ? `<path d="M${X(x)} ${Y(y) + (tri === 'down' ? 10 : -10) * z}L${X(x) + 9.6 * z} ${Y(y) - (tri === 'down' ? 7 : -7) * z}H${X(x) - 9.6 * z}Z" fill="${fill}" stroke="${ring}" stroke-width="${1.4 * z}" stroke-linejoin="round"/>` : `<circle cx="${X(x)}" cy="${Y(y)}" r="${8.2 * z}" fill="${fill}" stroke="${ring}" stroke-width="${1.4 * z}"/>`}<text x="${X(x)}" y="${Y(y) + (tri === 'down' ? 0.8 : tri ? 4.2 : 2.6) * z}" text-anchor="middle" font-size="${(lab.length > 2 ? 5.6 : 7) * z}" font-weight="700" font-family="Barlow,Arial,sans-serif" fill="${txt}">${esc(lab)}</text></g>`; };
   let back = '', front = '';
   if (full) back += goal(0, 100, 180, 8, 2);
   for (const it of items) {
@@ -86,14 +86,16 @@ function diagram(src, uid, opts) {
       case 'H': back += `<g transform="translate(${X(a)} ${Y(b)}) rotate(${c}) scale(${z})" filter="url(#sh${uid})"><rect x="-8" y="-1.4" width="16" height="2.8" rx="1.4" fill="#f97316"/><rect x="-9" y="-3" width="2.2" height="6" rx=".8" fill="#fff"/><rect x="6.8" y="-3" width="2.2" height="6" rx=".8" fill="#fff"/></g>`; break;
       case 'L': back += `<line x1="${X(a)}" y1="${Y(b)}" x2="${X(c)}" y2="${Y(it.n[3])}" stroke="#fff" stroke-opacity=".85" stroke-width="${1.1 * z}" stroke-dasharray="${3 * z} ${2.5 * z}"/>`; break;
       case 'Q': front += `<g><circle cx="${X(a)}" cy="${Y(b)}" r="${5.6 * z}" fill="#0d1726" stroke="#fff" stroke-width="${1.1 * z}"/><text x="${X(a)}" y="${Y(b) + 2.5 * z}" text-anchor="middle" font-size="${(lab.length > 1 ? 5.4 : 7) * z}" font-weight="700" font-family="Barlow,Arial,sans-serif" fill="#fff">${esc(lab.replace(/^#/, ''))}</text></g>`; break;
-      case 'B': front += `<circle cx="${X(a)}" cy="${Y(b)}" r="${2.6 * z}" fill="#fff" stroke="#1a1a1a" stroke-width="${0.9 * z}"/>`; break;
+      case 'B': front += `<circle data-ball="1" cx="${X(a)}" cy="${Y(b)}" r="${2.6 * z}" fill="#fff" stroke="#1a1a1a" stroke-width="${0.9 * z}"/>`; break;
       case 'T': front += `<text x="${X(a)}" y="${Y(b)}" text-anchor="middle" font-size="${7 * z}" font-weight="600" font-family="Barlow,Arial,sans-serif" fill="#fff" stroke="#0b1320" stroke-width="${2.4 * z}" paint-order="stroke">${esc(it.t.slice(3).join(' '))}</text>`; break;
     }
   }
   let arr = '', labs = '';
   const placed = [], drawn = [];
   const near = (x, y) => pts.some(p => Math.hypot(p[0] - x, p[1] - y) < 0.4);
+  let ai = -1;
   for (const r of arrows) {
+    ai++;
     let {x1, y1, x2, y2} = r;
     const L0 = Math.hypot(x2 - x1, y2 - y1) || 1, ux = (x2 - x1) / L0, uy = (y2 - y1) / L0;
     if (near(x1, y1)) { x1 += ux * 0.95 * z; y1 += uy * 0.95 * z; }
@@ -105,6 +107,7 @@ function diagram(src, uid, opts) {
     const cx = mx + nx * bend, cy = my + ny * bend;
     const col = ARW[r.k], m = `marker-end="url(#m${r.k}${uid})"`;
     const Q = tt => [(1 - tt) ** 2 * x1 + 2 * (1 - tt) * tt * cx + tt * tt * x2, (1 - tt) ** 2 * y1 + 2 * (1 - tt) * tt * cy + tt * tt * y2];
+    arr += `<g data-ai="${ai}" data-k="${r.k}" data-lab="${esc(r.lab)}" data-who="${esc(r.who || '')}" data-q="${[r.x1, r.y1, cx, cy, r.x2, r.y2].map(v => +v.toFixed(2)).join(' ')}">`;
     if (r.k === 'd') {
       const L = Math.hypot(x2 - x1, y2 - y1);
       let d = '';
@@ -117,6 +120,7 @@ function diagram(src, uid, opts) {
       const pd = `M${X(x1)} ${Y(y1)} Q${X(cx)} ${Y(cy)} ${X(x2)} ${Y(y2)}`, da = DASH[r.k] ? `stroke-dasharray="${DASH[r.k].map(v => (v * z).toFixed(2)).join(' ')}"` : '';
       arr += `<path d="${pd}" stroke="${HALO[r.k]}" stroke-opacity="${r.k === 'p' ? .5 : .45}" stroke-width="${(SW[r.k] + 1.8) * z}" fill="none" ${da} stroke-linecap="round"/><path d="${pd}" stroke="${col}" stroke-width="${SW[r.k] * z}" fill="none" ${da} ${m} stroke-linecap="round"/>`;
     }
+    arr += '</g>';
     if (r.lab) {
       let best = null, bestScore = -1;
       for (const tt of [0.5, 0.38, 0.62, 0.28, 0.72, 0.2, 0.8]) for (const side of [1, -1]) for (const off of [0.95 * z, 1.5 * z]) {
@@ -128,7 +132,7 @@ function diagram(src, uid, opts) {
         if (sc >= 1) break;
       }
       placed.push(best);
-      labs += `<g><circle cx="${X(best[0])}" cy="${Y(best[1])}" r="${4.9 * z}" fill="#0d1726" stroke="${col}" stroke-width="${z}"/><text x="${X(best[0])}" y="${Y(best[1]) + 2.2 * z}" text-anchor="middle" font-size="${(r.lab.length > 1 ? 5 : 6.3) * z}" font-weight="700" font-family="Barlow,Arial,sans-serif" fill="#fff">${esc(r.lab)}</text></g>`;
+      labs += `<g data-al="${ai}"><circle cx="${X(best[0])}" cy="${Y(best[1])}" r="${4.9 * z}" fill="#0d1726" stroke="${col}" stroke-width="${z}"/><text x="${X(best[0])}" y="${Y(best[1]) + 2.2 * z}" text-anchor="middle" font-size="${(r.lab.length > 1 ? 5 : 6.3) * z}" font-weight="700" font-family="Barlow,Arial,sans-serif" fill="#fff">${esc(r.lab)}</text></g>`;
     }
   }
   return {svg: s + back + arr + front + labs + (opts && opts.overlay ? opts.overlay({X, Y, z, W, V, top}) : '') + '</svg>', used: [...new Set(arrows.map(a => a.k))], view: {W, V, top, z, cx, full}};

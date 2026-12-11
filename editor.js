@@ -14,14 +14,14 @@ const nextIn = t => { const v = t.slice(2), list = t[0] === 'N' || t[0] === 'R' 
 function parse(src) {
   const m = {items: [], arrows: [], field: true, full: false, view: null};
   for (const l of String(src || '').split(/[;\n]/).map(x => x.trim()).filter(Boolean)) {
-    const t = l.split(/\s+/), k = t[0], n = t.slice(1).map(Number);
+    const t0 = l.split(/\s+/), who = (t0.find(x => x[0] === '@') || '').slice(1), t = t0.filter(x => x[0] !== '@'), k = t[0], n = t.slice(1).map(Number);
     if (k === 'F') m.field = false;
     else if (k === 'FULL') m.full = true;
     else if (k === 'W' || k === 'V' || k === 'TOP' || k === 'CX') { m.view = m.view || {}; m.view[k] = n[0]; }
     else if ('psrgdh'.includes(k) && k.length === 1 && t.length >= 5) {
       const lab = t[5] && isNaN(n[4]) ? t[5].replace(/^#/, '') : '';
       const bend = t[5] && isNaN(n[4]) ? (t[6] !== undefined ? +t[6] : null) : (t[5] !== undefined ? n[4] : null);
-      m.arrows.push({k, x1: n[0], y1: n[1], x2: n[2], y2: n[3], lab, bend});
+      m.arrows.push({k, x1: n[0], y1: n[1], x2: n[2], y2: n[3], lab, bend, who});
     } else if (k === 'T') m.items.push({k, x: n[0] || 0, y: n[1] || 0, text: t.slice(3).join(' ')});
     else if (k === 'L' || k === 'Z') m.items.push({k, x: n[0], y: n[1], x2: n[2], y2: n[3]});
     else if ('GKSADCOPMNHBQ'.includes(k) && k.length === 1) m.items.push({k, x: n[0] || 0, y: n[1] || 0, a: t[3] || ''});
@@ -43,6 +43,7 @@ function serialize(m, keepView) {
     let s = `${a.k} ${r1(a.x1)} ${r1(a.y1)} ${r1(a.x2)} ${r1(a.y2)}`;
     if (a.lab) s += ' ' + (/^\d$/.test(a.lab) ? '#' + a.lab : a.lab);
     if (a.bend != null) s += ' ' + r1(a.bend);
+    if (a.who) s += ' @' + String(a.who).replace(/[^A-Za-z0-9.\-]/g, '').slice(0, 4);
     out.push(s);
   }
   return out.join(';');
@@ -245,7 +246,10 @@ function down(e) {
     const pl = playerNear(p.x, p.y);
     const q = pl ? {x: pl.x, y: pl.y} : {x: snap(p.x), y: snap(p.y)};
     push();
-    ed.m.arrows.push({k: ed.tool, x1: q.x, y1: q.y, x2: q.x, y2: q.y, lab: '', bend: null});
+    // A line started on a player is linked to that player automatically.
+    const from = ed.m.items.filter(it => PLAYERS[it.k]).map(it => [Math.hypot(it.x - q.x, it.y - q.y), it]).sort((x, y) => x[0] - y[0])[0];
+    const who = from && from[0] < 1.6 ? String(from[1].a || (from[1].k === 'K' ? 'GK' : from[1].k)).replace(/[^A-Za-z0-9.\-]/g, '').slice(0, 4) : '';
+    ed.m.arrows.push({k: ed.tool, x1: q.x, y1: q.y, x2: q.x, y2: q.y, lab: '', bend: null, who});
     const i = ed.m.arrows.length - 1;
     ed.sel = {t: 'a', i}; ed.drag = {kind: 'e', i, fresh: true}; ed.moved = false;
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -317,6 +321,8 @@ function del() {
   ed.sel = null; draw();
 }
 
+// Players on the pitch that a line can be linked to, by their label (GK, S1, A1…).
+const linkable = () => [...new Set(ed.m.items.filter(it => PLAYERS[it.k]).map(it => String(it.a || (it.k === 'K' ? 'GK' : it.k)).replace(/[^A-Za-z0-9.\-]/g, '').slice(0, 4)).filter(Boolean))];
 /* properties panel */
 function props() {
   const P = ed.box.querySelector('#edprops'), s = ed.sel;
@@ -326,11 +332,13 @@ function props() {
     P.innerHTML = `<h3>${esc(LINES[a.k])}</h3>
      <label>Line type<select id="pk">${Object.entries(LINES).map(([k, n]) => `<option value="${k}" ${a.k === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
      <label>Step label<select id="pl">${LABELS.map(l => `<option value="${l}" ${a.lab === l ? 'selected' : ''}>${l || 'None'}</option>`).join('')}</select></label>
+     <label>Linked player <span class="small">Who plays or runs this line in the animation</span><select id="pw"><option value="">Automatic (nearest player)</option>${linkable().map(l => `<option value="${esc(l)}" ${a.who === l ? 'selected' : ''}>${esc(l)}</option>`).join('')}${a.who && !linkable().includes(a.who) ? `<option value="${esc(a.who)}" selected>${esc(a.who)} (not on the pitch)</option>` : ''}</select></label>
      <label>Curve <output id="pbv">${a.bend == null ? (a.k === 'h' ? 4 : 0) : a.bend}</output><input type="range" id="pb" min="-8" max="8" step="0.5" value="${a.bend == null ? (a.k === 'h' ? 4 : 0) : a.bend}"></label>
      <div class="prow"><button class="btn ghost" id="pstraight">Straight</button><button class="btn ghost" id="pflip">Reverse direction</button></div>
      <div class="prow"><button class="btn ghost danger" id="pdel">Delete line</button></div>`;
     P.querySelector('#pk').onchange = e => { push(); a.k = e.target.value; draw(); };
     P.querySelector('#pl').onchange = e => { push(); a.lab = e.target.value; draw(); };
+    P.querySelector('#pw').onchange = e => { push(); a.who = e.target.value; draw(); };
     const pb = P.querySelector('#pb');
     pb.onpointerdown = () => push();
     pb.onkeydown = () => push();
