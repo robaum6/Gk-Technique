@@ -136,7 +136,8 @@ function landing() {
      <label class="sr" for="dzyt">Video link</label><input id="dzyt" type="url" inputmode="url" placeholder="Paste a link: YouTube, Instagram, TikTok, Facebook…">
      <p class="small dzythelp" id="dzythelp" hidden></p>
      <div class="dzor"><span>or</span></div>
-     <div class="rowf"><label class="btn ghost">Upload a video file<input id="dzytfile" type="file" accept="video/*" hidden></label><span class="small" id="dzytfname">Up to 10 minutes and 200 MB. Saved from Instagram, TikTok, Facebook or your camera roll.</span></div>
+     <div class="rowf"><label class="btn ghost">Upload video files<input id="dzytfile" type="file" accept="video/*" multiple hidden></label><span class="small" id="dzytfname">Up to 4 videos of one session, in order. Each up to 10 minutes and 200 MB, saved from Instagram, TikTok, Facebook or your camera roll.</span></div>
+     <ul class="dzflist" id="dzytlist"></ul>
      <p class="small dzyrights">Only use videos you made or have permission to use.</p>
      <label class="sr" for="dzytnote">Anything to change</label><input id="dzytnote" placeholder="Optional: e.g. only the first two drills, or make it for U12s">
      <div class="row"><button class="btn pri" id="dzytgo">Watch the video</button><span class="status" id="dzytst" role="status"></span></div>
@@ -194,19 +195,31 @@ function landing() {
     other: 'Only YouTube links can be opened directly. Save the video to your phone or computer, then upload the file below.'
   };
   const siteOf = u => /tiktok\.com/i.test(u) ? 'tiktok' : /instagram\.com|instagr\.am/i.test(u) ? 'instagram' : /facebook\.com|fb\.watch|fb\.com/i.test(u) ? 'facebook' : /(^|\/\/|\.)(x|twitter)\.com/i.test(u) ? 'x' : /youtu\.?be/i.test(u) ? 'youtube' : u ? 'other' : '';
-  let vidPick = null, vidRef = null;   // the chosen file, and the copy Google already has
+  let vids = [], vidRefs = null;   // chosen video files (in order), and the copies Google already has
   const help = $('#dzythelp'), yin = $('#dzyt');
   if (yin) yin.oninput = () => { const k = siteOf(yin.value.trim()); help.hidden = !k || k === 'youtube'; help.textContent = SAVE_TIPS[k] || ''; };
+  const mm = d => isFinite(d) ? Math.floor(d / 60) + ':' + String(Math.round(d % 60)).padStart(2, '0') : '';
+  const drawVids = () => {
+    const ul = $('#dzytlist'); if (!ul) return;
+    ul.innerHTML = vids.map((v, k) => `<li><span>${k + 1}. ${esc(v.f.name)}${v.d ? ' · ' + mm(v.d) : ''}</span><span class="dzfb"><button class="ib" data-vup="${k}" aria-label="Move up" ${k ? '' : 'disabled'}>↑</button><button class="ib" data-vrm="${k}" aria-label="Remove ${esc(v.f.name)}">×</button></span></li>`).join('');
+    ul.querySelectorAll('[data-vrm]').forEach(b => b.onclick = () => { vids.splice(+b.dataset.vrm, 1); vidRefs = null; drawVids(); });
+    ul.querySelectorAll('[data-vup]').forEach(b => b.onclick = () => { const k = +b.dataset.vup; [vids[k - 1], vids[k]] = [vids[k], vids[k - 1]]; vidRefs = null; drawVids(); });
+  };
   const yf = $('#dzytfile');
   if (yf) yf.onchange = async () => {
-    const f = yf.files[0], st2 = $('#dzytst'); yf.value = ''; if (!f) return;
+    const st2 = $('#dzytst'), list = [...yf.files]; yf.value = '';
     st2.classList.remove('bad'); st2.textContent = '';
-    if (!/^video\//.test(f.type)) { st2.textContent = 'Choose a video file (MP4 or MOV).'; st2.classList.add('bad'); return; }
-    if (f.size > 200 * 1024 * 1024) { st2.textContent = 'That video is over 200 MB. Trim it, or save it at a lower quality, then try again.'; st2.classList.add('bad'); return; }
-    const dur = await new Promise(res => { const el = document.createElement('video'); el.preload = 'metadata'; el.onloadedmetadata = () => { res(el.duration); URL.revokeObjectURL(el.src); }; el.onerror = () => res(NaN); el.src = URL.createObjectURL(f); });
-    if (isFinite(dur) && dur > 600) { st2.textContent = 'That video is ' + Math.round(dur / 60) + ' minutes long. Use one up to 10 minutes, or trim it first.'; st2.classList.add('bad'); return; }
-    vidPick = f; vidRef = null; yin.value = ''; help.hidden = true;
-    $('#dzytfname').textContent = '✓ ' + f.name + (isFinite(dur) ? ' · ' + Math.floor(dur / 60) + ':' + String(Math.round(dur % 60)).padStart(2, '0') : '');
+    const bad = t => { st2.textContent = t; st2.classList.add('bad'); };
+    for (const f of list) {
+      if (vids.length >= 4) { bad('Up to 4 videos at a time.'); break; }
+      if (!/^video\//.test(f.type)) { bad(f.name + ' is not a video, so it was skipped.'); continue; }
+      if (f.size > 200 * 1024 * 1024) { bad(f.name + ' is over 200 MB. Trim it or save it at a lower quality.'); continue; }
+      const d = await new Promise(res => { const el = document.createElement('video'); el.preload = 'metadata'; el.onloadedmetadata = () => { res(el.duration); URL.revokeObjectURL(el.src); }; el.onerror = () => res(NaN); el.src = URL.createObjectURL(f); });
+      if (isFinite(d) && d > 600) { bad(f.name + ' is ' + Math.round(d / 60) + ' minutes long. Use videos up to 10 minutes.'); continue; }
+      vids.push({f, d: isFinite(d) ? d : 0});
+    }
+    vidRefs = null; if (vids.length) { yin.value = ''; help.hidden = true; }
+    drawVids();
   };
   if (yt) yt.onclick = async () => {
     const url = $('#dzyt').value.trim(), note = $('#dzytnote').value.trim(), st2 = $('#dzytst');
@@ -215,15 +228,23 @@ function landing() {
     if (url) {
       const k = siteOf(url);
       if (k !== 'youtube') { st2.textContent = SAVE_TIPS[k]; st2.classList.add('bad'); return; }
-      src = url; vidPick = null; vidRef = null; $('#dzytfname').textContent = 'Up to 10 minutes and 200 MB.';
-    } else if (!vidPick) { st2.textContent = 'Paste a YouTube link or upload a video file first.'; st2.classList.add('bad'); return; }
+      src = url; vids = []; vidRefs = null; drawVids();
+    } else if (!vids.length) { st2.textContent = 'Paste a YouTube link or upload a video file first.'; st2.classList.add('bad'); return; }
     yt.disabled = true; $('#dzytrev').hidden = true;
     try {
       if (!src) {
-        if (!vidRef) { st2.textContent = 'Uploading the video… 0%'; vidRef = await window.GKVideoUpload(vidPick, p => { st2.textContent = 'Uploading the video… ' + Math.round(p * 100) + '%'; }); }
-        src = vidRef;
+        if (!vidRefs) {
+          const refs = [], total = vids.reduce((a, v) => a + v.f.size, 0); let done = 0;
+          for (const [k, v] of vids.entries()) {
+            const lab = vids.length > 1 ? `Uploading video ${k + 1} of ${vids.length}… ` : 'Uploading the video… ';
+            refs.push(await window.GKVideoUpload(v.f, p => { st2.textContent = lab + Math.round((done + p * v.f.size) / total * 100) + '%'; }));
+            done += v.f.size;
+          }
+          vidRefs = refs;
+        }
+        src = vidRefs.length > 1 ? vidRefs : vidRefs[0];
       }
-      st2.textContent = 'AI is watching the video. This can take a minute or two…';
+      st2.textContent = (Array.isArray(src) ? 'AI is watching the ' + src.length + ' videos.' : 'AI is watching the video.') + ' This can take a minute or two…';
       const notes = await window.GKVideo(src, note, t => { st2.textContent = 'AI is watching the video and writing up the drills… (' + t.split(/\s+/).length + ' words so far)'; }, n => { st2.textContent = 'Google\'s video AI is busy. Trying again (' + n + ' of 3)…'; });
       $('#dzytnotes').value = notes.replace(/\*\*/g, '');
       $('#dzytrev').hidden = false; yt.hidden = true;

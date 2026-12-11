@@ -141,7 +141,7 @@ async function watchOnce(url, note, onText, attempt) {
   const token = await current.getIdToken();
   const res = await fetch(C.videoEndpoint || '/api/video', {
     method: 'POST', headers: {'content-type': 'application/json', authorization: 'Bearer ' + token},
-    body: JSON.stringify(Object.assign(typeof url === 'object' ? {file: url} : {url}, {note: note || '', attempt: Math.min(attempt, 2)}))
+    body: JSON.stringify(Object.assign(Array.isArray(url) ? {files: url} : typeof url === 'object' ? {file: url} : {url}, {note: note || '', attempt: Math.min(attempt, 2)}))
   });
   if (!res.ok || !res.body) { let m = ''; try { m = (await res.json()).error; } catch (e) {} throw new Error(m || 'Building from a video is not available right now.'); }
   const reader = res.body.getReader(), dec = new TextDecoder();
@@ -179,7 +179,8 @@ async function uploadVideo(file, onProgress) {
   const mime = file.type || 'video/mp4';
   const s = await fetch(ep + '?step=start', {method: 'POST', headers: {'content-type': 'application/json', authorization: await tok()}, body: JSON.stringify({size: file.size, mime})});
   if (!s.ok) throw await err(s);
-  const {upload} = await s.json(), CH = 4 * 1024 * 1024;
+  // Pieces must be a multiple of the size Google asks for; aim for about 4 MB each.
+  const {upload, gran} = await s.json(), g = Math.max(262144, Number(gran) || 262144), CH = g * Math.max(1, Math.ceil(4 * 1024 * 1024 / g));
   for (let off = 0; off < file.size; off += CH) {
     const end = Math.min(file.size, off + CH), last = end >= file.size;
     let r, tries = 0;
