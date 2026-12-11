@@ -38,7 +38,7 @@
   /* ---------- list + new review ---------- */
   function view(h) {
     if (!listen()) { $('#view').innerHTML = '<div class="wrap page"><h1>Match reviews</h1><p>Loading…</p></div>'; setTimeout(() => view(h), 400); return; }
-    if (!uid) { $('#view').innerHTML = `<div class="wrap page up"><h1>Match reviews</h1><p>Sign in to review your goalkeepers' matches with AI.</p><p><button class="btn pri" onclick="window.GKSignIn && GKSignIn()">Sign in or create an account</button></p></div>`; return; }
+    if (!uid) { $('#view').innerHTML = `<div class="wrap page up"><h1>Match reviews</h1><p>Sign in to review match footage with AI, for your goalkeepers or your own games.</p><p><button class="btn pri" onclick="window.GKSignIn && GKSignIn()">Sign in or create an account</button></p></div>`; return; }
     if (h.startsWith('match-')) return review(h.slice(6));
     $('#view').innerHTML = `<section class="hero compact"><div class="wrap"><h1>Match reviews</h1>
       <p>Add match footage and AI logs every goalkeeper action with a timestamp: saves, goals, crosses, 1v1s and distribution. Jump to each moment, correct anything, and get the training topics that fit. Only you can see your reviews.</p></div></section>
@@ -47,7 +47,7 @@
         <div class="mrgrid">
           <label class="stack" for="mrt"><b>Match</b><input id="mrt" maxlength="80" placeholder="e.g. vs Raleigh FC U14"></label>
           <label class="stack" for="mrd"><b>Date</b><input id="mrd" type="date" value="${new Date().toISOString().slice(0, 10)}"></label>
-          <label class="stack" for="mrk"><b>Goalkeeper</b><input id="mrk" maxlength="60" placeholder="Keeper's name"></label>
+          <label class="stack" for="mrk"><b>Goalkeeper</b><input id="mrk" maxlength="60" placeholder="Keeper's name" value="${window.GKRole && GKRole.get() === 'keeper' ? esc((window.GKAuth && GKAuth.user && GKAuth.user.displayName) || '') : ''}"></label>
           <label class="stack" for="mrc"><b>Keeper's kit</b><input id="mrc" maxlength="60" placeholder="e.g. green shirt, black shorts"></label>
         </div>
         <label class="stack" for="mry"><b>Match video</b><span class="small">A YouTube link (public), or upload up to 4 videos below, e.g. first and second half.</span></label>

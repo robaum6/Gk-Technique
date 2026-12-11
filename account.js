@@ -42,7 +42,7 @@
         <p class="status" id="acnamest" role="status"></p>
         <dl class="kv"><dt>Email</dt><dd>${esc(u.email || '')}${u.email ? (A.emailVerified ? ' · confirmed' : ' · <b>not confirmed</b>') : ''}</dd>
         <dt>Signed in with</dt><dd>${google ? 'Google' : 'Email and password'}</dd>
-        <dt>Role</dt><dd>${A.isOwner ? 'Program owner' : 'Coach'}</dd>
+        <dt>Account type</dt><dd>${A.isOwner ? 'Program owner · ' : ''}<select id="acrole" aria-label="Account type"><option value="coach">Coach</option><option value="keeper"${window.GKRole && GKRole.get() === 'keeper' ? ' selected' : ''}>Goalkeeper</option></select> <span class="small" id="acrolest" role="status"></span></dd>
         <dt>Verified coach</dt><dd id="acver">Checking…</dd></dl>
         ${u.email && !A.emailVerified ? '<div class="rowf"><button class="btn" id="acconf">Send confirmation email</button><button class="btn ghost" id="acconf2">I\'ve confirmed it</button></div><p class="status" id="acconfst" role="status"></p>' : ''}
       </section>
@@ -67,6 +67,7 @@
     bindTheme();
     profileBox(u);
     A.verified().then(ok => { const el = $('#acver'); if (el) el.innerHTML = ok ? '✓ Verified' : 'Not yet. <a href="#design">Request it on Design a session</a>'; });
+    const rs = $('#acrole'); if (rs) rs.onchange = async () => { try { await GKRole.set(rs.value); said('acrolest', rs.value === 'keeper' ? 'Saved. Your menu now shows My portal.' : 'Saved.'); } catch (e) { said('acrolest', errOf(e), true); } };
     $('#acnamego').onclick = async () => { const b = $('#acnamego'); b.disabled = true; try { await A.rename($('#acname').value); said('acnamest', 'Saved.'); } catch (e) { said('acnamest', errOf(e), true); } b.disabled = false; };
     const c1 = $('#acconf'), c2 = $('#acconf2');
     if (c1) c1.onclick = async () => { try { await A.sendVerify(); said('acconfst', 'Sent. Open the link in the email, then click "I\'ve confirmed it".'); } catch (e) { said('acconfst', errOf(e), true); } };
@@ -168,5 +169,6 @@
   // Redraw only when someone signs in or out, not on every profile change.
   let lastUid = null;
   document.addEventListener('gk-auth', () => { const u = window.GKAuth && window.GKAuth.user, id = u ? u.uid : ''; if (id === lastUid) return; lastUid = id; if (location.hash === '#account') view(); });
+  document.addEventListener('gk-role', () => { const r = document.querySelector('#acrole'); if (r && window.GKRole && document.activeElement !== r) r.value = GKRole.get(); });
   if (location.hash === '#account' && window.GKapp) setTimeout(() => window.GKapp.route && window.GKapp.route(), 0);
 })();

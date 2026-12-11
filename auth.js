@@ -11,7 +11,7 @@
     if (!A) { slot.innerHTML = ''; return; }
     if (!u) { slot.innerHTML = '<button class="btn acctbtn" id="acctin">Sign in</button>'; slot.querySelector('#acctin').onclick = () => open('in'); return; }
     const name = u.displayName || (u.email || '').split('@')[0] || 'Coach';
-    slot.innerHTML = `<details class="acctmenu"><summary aria-label="Account"><span class="avatar">${esc(name.slice(0, 1).toUpperCase())}</span><span class="acctname">${esc(name)}</span></summary><div class="acctpop"><b>${esc(name)}</b><span>${esc(u.email || '')}</span>${A.isOwner ? '<em>Program owner</em>' : ''}${!A.emailVerified && u.email ? '<div class="acctver"><span>Your email isn\'t confirmed yet.</span><button class="btn sm" id="acctver">Send confirmation email</button><button class="btn ghost sm" id="acctchk">I\'ve confirmed it</button><small id="acctvst"></small></div>' : ''}<a href="#library">My library</a><a href="#favorites">My favorites</a><a href="#matches">Match reviews</a><a href="#design">My drafts</a><a href="#tactics">My tactics boards</a><a href="#account">Settings</a><button class="btn ghost" id="acctout">Sign out</button></div></details>`;
+    slot.innerHTML = `<details class="acctmenu"><summary aria-label="Account"><span class="avatar">${esc(name.slice(0, 1).toUpperCase())}</span><span class="acctname">${esc(name)}</span></summary><div class="acctpop"><b>${esc(name)}</b><span>${esc(u.email || '')}</span>${A.isOwner ? '<em>Program owner</em>' : ''}${!A.emailVerified && u.email ? '<div class="acctver"><span>Your email isn\'t confirmed yet.</span><button class="btn sm" id="acctver">Send confirmation email</button><button class="btn ghost sm" id="acctchk">I\'ve confirmed it</button><small id="acctvst"></small></div>' : ''}${window.GKRole && GKRole.get() === 'keeper' ? '<a href="#portal">My portal</a><a href="#matches">Match analysis</a><a href="#quizzes">Quizzes</a><a href="#favorites">My favorites</a>' : '<a href="#library">My library</a><a href="#favorites">My favorites</a><a href="#matches">Match reviews</a><a href="#quizzes">Quizzes</a><a href="#design">My drafts</a><a href="#tactics">My tactics boards</a>'}<a href="#account">Settings</a><button class="btn ghost" id="acctout">Sign out</button></div></details>`;
     slot.querySelector('#acctout').onclick = () => A.signOut();
     // Keep the menu fully on screen wherever the account button ends up (e.g. wrapped to a new line on tablets).
     const det = slot.querySelector('.acctmenu'), pop = slot.querySelector('.acctpop');
@@ -51,8 +51,8 @@
     const up = mode === 'up';
     box.innerHTML = `<div class="authp up">
       <button class="authx" aria-label="Close">\u00d7</button>
-      <h2>${up ? 'Create your coach account' : 'Sign in'}</h2>
-      <p class="small">${up ? 'Design and publish sessions, save tactics boards and request verification.' : 'Welcome back, coach.'}</p>
+      <h2>${up ? 'Create your account' : 'Sign in'}</h2>
+      ${up ? '<fieldset class="rolepick"><legend>I\'m a</legend><label><input type="radio" name="arole" value="coach" checked><span><b>Coach</b><small>Design and publish sessions</small></span></label><label><input type="radio" name="arole" value="keeper"><span><b>Goalkeeper</b><small>Match analysis, quizzes, sessions</small></span></label></fieldset>' : '<p class="small">Welcome back.</p>'}
       <button class="btn gbtn" id="ag"><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9 3.5l6.7-6.7C35.6 2.4 30.2 0 24 0 14.6 0 6.6 5.4 2.6 13.3l7.8 6C12.3 13.6 17.6 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 6.9l7.4 5.7c4.3-4 6.9-9.9 6.9-17.1z"/><path fill="#FBBC05" d="M10.4 28.7c-.5-1.4-.8-3-.8-4.7s.3-3.3.8-4.7l-7.8-6C.9 16.6 0 20.2 0 24s.9 7.4 2.6 10.7l7.8-6z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.4-5.7c-2.1 1.4-4.8 2.3-8.5 2.3-6.4 0-11.7-4.1-13.6-9.8l-7.8 6C6.6 42.6 14.6 48 24 48z"/></svg>Continue with Google</button>
       <div class="author"><span>or</span></div>
       <form id="af" class="ugrid authgrid">
@@ -68,6 +68,7 @@
     const st = (t, bad) => { const s = box.querySelector('#ast'); s.textContent = t; s.classList.toggle('bad', !!bad); };
     box.querySelector('.authx').onclick = close;
     box.onclick = e => { if (e.target === box) close(); };
+    if (window.GKRole) { GKRole.pending(up ? 'coach' : null); box.querySelectorAll('[name=arole]').forEach(r => r.onchange = () => GKRole.pending(r.value)); }
     box.querySelector('#asw').onclick = e => { e.preventDefault(); open(up ? 'in' : 'up'); };
     const rs = box.querySelector('#arst');
     if (rs) rs.onclick = async e => { e.preventDefault(); const em = box.querySelector('#ae').value.trim(); if (!em) return st('Type your email above first.', true); try { await GKAuth.reset(em); st('Check your email for a reset link.'); } catch (er) { st(msgOf(er), true); } };
@@ -88,6 +89,7 @@
   window.GKSignIn = () => open('in');
   document.addEventListener('gk-auth-error', e => { const m = msgOf(e.detail); if (!m) return; open('in'); const s = document.querySelector('#ast'); if (s) { s.textContent = 'Google sign-in didn\u2019t finish: ' + m; s.classList.add('bad'); } });
   document.addEventListener('gk-auth', paint);
+  document.addEventListener('gk-role', () => { if (!document.querySelector('.acctmenu[open]')) paint(); });
   document.addEventListener('click', e => { const m = document.querySelector('.acctmenu[open]'); if (m && !m.contains(e.target)) m.open = false; });
   paint();
 })();

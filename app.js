@@ -216,7 +216,7 @@ function matrix() {
     return;
   }
   const t = topic(curTopic);
-  let h = `<div class="tphead" style="--tc:${t.color}"><h2>${esc(t.name)}</h2><p>${esc(t.subs)}</p></div>`;
+  let h = `<div class="tphead" style="--tc:${t.color}"><h2>${esc(t.name)}</h2><p>${esc(t.subs)}</p>${window.GKQuiz && GKQuiz.count(t.id) ? `<a class="btn ghost sm tpquiz" href="#quiz-${t.id}">Take the ${esc(t.name)} quiz →</a>` : ''}</div>`;
   for (const [k, v] of L) {
     const ss = sortS(P.filter(s => s.level === k)), key = mode + curTopic + k, LIM = 6, all = open.has(key);
     h += `<section class="lvsec" style="--lc:var(--${k.toLowerCase()})"><h3>${esc(v.name)} <span>${ss.length}</span></h3>${ss.length ? `<div class="slist">${(all ? ss : ss.slice(0, LIM)).map(s => card(s)).join('')}</div>${ss.length > LIM ? `<button class="btn ghost more" data-more="${key}">${all ? 'Show fewer' : `Show all ${ss.length}`}</button>` : ''}` : `<p class="small none">No ${esc(v.name.toLowerCase())} sessions yet.</p>`}</section>`;
@@ -302,13 +302,15 @@ function route(keep) {
   const s0 = findS(h);
   const oneH = h === 'one' || h.startsWith('one-topic-');
   if (oneH || (s0 && isOne(s0))) G.newFmt = 'one'; else if (h === 'home' || h === 'group' || h.startsWith('topic-') || s0) G.newFmt = '';
-  const sec = h === 'principles' || h === 'key' || h === 'upload' || h === 'tactics' || h === 'account' || h === 'library' || h === 'favorites' ? h : h === 'matches' || h.startsWith('match-') ? 'matches' : h === 'coaches' || h.startsWith('coach-') ? 'coaches' : oneH ? 'one' : h.startsWith('design') ? 'design' : s0 && isOne(s0) ? 'one' : h === 'home' ? 'home' : 'group';
+  const sec = h === 'principles' || h === 'key' || h === 'upload' || h === 'tactics' || h === 'account' || h === 'library' || h === 'favorites' || h === 'portal' ? h : h === 'quizzes' || h.startsWith('quiz-') ? 'quizzes' : h === 'matches' || h.startsWith('match-') ? 'matches' : h === 'coaches' || h.startsWith('coach-') ? 'coaches' : oneH ? 'one' : h.startsWith('design') ? 'design' : s0 && isOne(s0) ? 'one' : h === 'home' ? 'home' : 'group';
   document.querySelectorAll('nav.views a').forEach(a => a.setAttribute('aria-current', a.getAttribute('href') === '#' + sec ? 'page' : 'false'));
   const s = findS(h);
   if (s) session(s);
   else if (h === 'library' && G.views && G.views.library) G.views.library();
   else if (h === 'account' && G.views && G.views.account) G.views.account();
   else if (h === 'favorites' && G.views && G.views.favorites) G.views.favorites();
+  else if (h === 'portal' && G.views && G.views.portal) G.views.portal();
+  else if ((h === 'quizzes' || h.startsWith('quiz-')) && G.views && G.views.quizzes) G.views.quizzes(h);
   else if ((h === 'matches' || h.startsWith('match-')) && G.views && G.views.matches) G.views.matches(h);
   else if ((h === 'coaches' || h.startsWith('coach-')) && G.views && G.views.coaches) G.views.coaches(h); else if (h === 'principles') principles(); else if (h === 'key') key();
   else if (h === 'upload') { location.replace('#design'); return; }
