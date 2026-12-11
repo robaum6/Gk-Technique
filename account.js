@@ -46,6 +46,7 @@
         <dt>Verified coach</dt><dd id="acver">Checking…</dd></dl>
         ${u.email && !A.emailVerified ? '<div class="rowf"><button class="btn" id="acconf">Send confirmation email</button><button class="btn ghost" id="acconf2">I\'ve confirmed it</button></div><p class="status" id="acconfst" role="status"></p>' : ''}
       </section>
+      <section id="acprof"><h2>Public coach profile</h2><p>Loading…</p></section>
       ${themeBox}
       <section><h2>Password</h2>
         ${google ? '<p>You sign in with Google, so there\'s no separate password here. Manage it in your Google account.</p>'
@@ -64,6 +65,7 @@
         <p class="status" id="acdelst" role="status"></p>
       </section></div>`;
     bindTheme();
+    profileBox(u);
     A.verified().then(ok => { const el = $('#acver'); if (el) el.innerHTML = ok ? '✓ Verified' : 'Not yet. <a href="#design">Request it on Design a session</a>'; });
     $('#acnamego').onclick = async () => { const b = $('#acnamego'); b.disabled = true; try { await A.rename($('#acname').value); said('acnamest', 'Saved.'); } catch (e) { said('acnamest', errOf(e), true); } b.disabled = false; };
     const c1 = $('#acconf'), c2 = $('#acconf2');
@@ -88,6 +90,77 @@
       dgo.disabled = true; said('acdelst', 'Deleting everything…');
       try { await A.deleteAccount(); } catch (e) { dgo.disabled = false; said('acdelst', errOf(e), true); }
     };
+  }
+  /* ---------- Public coach profile ---------- */
+  const TOPICS = [['fw', 'Footwork & Handling'], ['ss', 'Shot Stopping'], ['dv', 'Diving'], ['ov', '1v1s'], ['cb', 'Cutbacks'], ['cr', 'Crosses']];
+  async function profileBox(u, note) {
+    const box = $('#acprof');
+    let st = window.GKStore; for (let i = 0; i < 40 && !(st && st.ready && st.db); i++) { await new Promise(r => setTimeout(r, 150)); st = window.GKStore; }
+    if (!box || !box.isConnected) return;
+    if (!st || !st.db) { box.innerHTML = '<h2>Public coach profile</h2><p>Could not load your profile. Refresh the page.</p>'; return; }
+    let p = null; try { const d = await st.db.doc('profiles/' + u.uid).get(); p = d.exists ? d.data() : null; } catch (e) {}
+    const has = !!p; p = p || {};
+    const f = (id, label, val, extra = '') => `<label class="stack" for="${id}"><b>${label}</b>${extra}</label><input id="${id}" value="${esc(val || '')}" maxlength="120">`;
+    box.innerHTML = `<h2>Public coach profile</h2>
+      <p>You're listed on the <a href="#coaches">Coaches</a> page once you publish a public session. A profile adds your photo, club, bio and links to your coach page. ${has ? `<a href="#coach-${esc(u.uid)}">View my coach page</a>` : ''}</p>
+      <div class="cpedit">
+        <div class="cpphoto"><span id="cpimg">${p.photo ? `<img class="cav big" src="${esc(p.photo)}" alt="">` : `<span class="cav big">${esc((u.displayName || 'C').slice(0, 1).toUpperCase())}</span>`}</span>
+          <span class="rowf"><label class="btn ghost">${p.photo ? 'Change photo' : 'Add a photo'}<input id="cpfile" type="file" accept="image/*" hidden></label>${p.photo ? '<button class="btn ghost" id="cpnophoto">Remove</button>' : ''}</span></div>
+        ${f('cpclub', 'Club or organisation', p.club)}
+        ${f('cprole', 'Role', p.role, '<span class="small">e.g. Head of Goalkeeping, U14 GK coach</span>')}
+        ${f('cploc', 'Location', p.loc, '<span class="small">e.g. Boston, MA</span>')}
+        ${f('cplic', 'Qualifications', p.lic, '<span class="small">e.g. USSF Goalkeeping C, UEFA B</span>')}
+        ${f('cpyrs', 'Years coaching', p.yrs)}
+        ${f('cpages', 'Ages coached', p.ages, '<span class="small">e.g. U10–U18, college</span>')}
+        <label class="stack" for="cpbio"><b>About you</b><span class="small">Up to 1,000 characters.</span></label><textarea id="cpbio" rows="5" maxlength="1000">${esc(p.bio || '')}</textarea>
+        <fieldset class="cpspec"><legend><b>Specialties</b></legend>${TOPICS.map(([k, n]) => `<label><input type="checkbox" value="${k}" ${(p.spec || []).includes(k) ? 'checked' : ''}> ${n}</label>`).join('')}</fieldset>
+        ${f('cpweb', 'Website', p.web, '<span class="small">Full link starting with https://</span>')}
+        ${f('cpig', 'Instagram', p.ig, '<span class="small">Link to your profile, starting with https://</span>')}
+        ${f('cpyt', 'YouTube', p.yt, '<span class="small">Link starting with https://</span>')}
+        <div class="rowf"><button class="btn pri" id="cpsave">${has ? 'Save profile' : 'Create my profile'}</button>${has ? '<button class="btn ghost danger" id="cpdel">Remove my profile</button>' : ''}</div>
+        <p class="status" id="cpst" role="status"></p></div>`;
+    if (note) said('cpst', note);
+    let photo = p.photo || '';
+    const fl = $('#cpfile');
+    fl.onchange = async () => {
+      const file = fl.files[0]; if (!file) return;
+      if (!/^image\//.test(file.type)) return said('cpst', 'Choose a photo (JPG or PNG).', true);
+      if (file.size > 8e6) return said('cpst', 'That photo is too big. Use one under 8 MB.', true);
+      said('cpst', 'Uploading photo…');
+      try {
+        const small = await shrink(file), assets = await window.claude.use('assets'), r = await assets.upload(small);
+        photo = r.url; $('#cpimg').innerHTML = `<img class="cav big" src="${esc(photo)}" alt="">`; said('cpst', 'Photo ready. Click Save to keep it.');
+      } catch (e) { said('cpst', errOf(e), true); }
+    };
+    const np = $('#cpnophoto'); if (np) np.onclick = () => { photo = ''; $('#cpimg').innerHTML = `<span class="cav big">${esc((u.displayName || 'C').slice(0, 1).toUpperCase())}</span>`; said('cpst', 'Photo removed. Click Save to keep this.'); };
+    const link = id => { const v = $('#' + id).value.trim(); if (!v) return ''; if (!/^https:\/\/\S+\.\S+/i.test(v)) throw new Error('Links must be full addresses starting with https://'); return v.slice(0, 200); };
+    $('#cpsave').onclick = async () => {
+      const b = $('#cpsave'); b.disabled = true;
+      try {
+        const val = id => $('#' + id).value.trim().slice(0, 120);
+        const doc = {on: true, name: (u.displayName || '').slice(0, 80) || 'Coach', photo, club: val('cpclub'), role: val('cprole'), loc: val('cploc'), lic: val('cplic'), yrs: val('cpyrs').slice(0, 20), ages: val('cpages'),
+          bio: $('#cpbio').value.trim().slice(0, 1000), spec: [...document.querySelectorAll('.cpspec input:checked')].map(i => i.value).slice(0, 6), web: link('cpweb'), ig: link('cpig'), yt: link('cpyt'), at: Date.now()};
+        await st.db.doc('profiles/' + u.uid).set(doc);
+        said('cpst', has ? 'Saved.' : 'Profile created.');
+        if (!has) profileBox(u, 'Profile created. You\'re now on the Coaches page with your profile.');
+      } catch (e) { said('cpst', errOf(e), true); }
+      b.disabled = false;
+    };
+    const del = $('#cpdel');
+    if (del) del.onclick = async () => {
+      if (del.dataset.sure !== '1') { del.dataset.sure = '1'; del.textContent = 'Click again to remove'; setTimeout(() => { if (del.isConnected) { del.dataset.sure = ''; del.textContent = 'Remove my profile'; } }, 4000); return; }
+      try { await st.db.doc('profiles/' + u.uid).delete(); profileBox(u, 'Profile removed. Your public sessions still list you on the Coaches page.'); } catch (e) { said('cpst', errOf(e), true); }
+    };
+  }
+  // Resize a profile photo to 600px so pages load fast.
+  async function shrink(file) {
+    try {
+      const bmp = await createImageBitmap(file), k = Math.min(1, 600 / Math.max(bmp.width, bmp.height));
+      const cv = document.createElement('canvas'); cv.width = Math.round(bmp.width * k); cv.height = Math.round(bmp.height * k);
+      cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
+      const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.85));
+      return new File([blob], 'profile.jpg', {type: 'image/jpeg'});
+    } catch (e) { return file; }
   }
   function bindTheme() { document.querySelectorAll('#themeopts input').forEach(r => r.onchange = () => setTheme(r.value)); }
 

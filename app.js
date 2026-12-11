@@ -6,9 +6,7 @@ const topic = id => G.topics.find(t => t.id === id);
 const lvlCls = {B:'lvl-b',A:'lvl-a',E:'lvl-e'};
 const code = s => topic(s.topic).short + (s.concept ? ' C' : ' ') + s.n;
 const ALL = () => { const c = G.community || []; return G.topics.flatMap(t => { const off = G.sessions.filter(x => x.topic === t.id && !(G.hidden && G.hidden.has(x.id))); const up = c.filter(x => x.topic === t.id).sort((a, b) => 'BAE'.indexOf(a.level) - 'BAE'.indexOf(b.level) || a.at - b.at); up.forEach((x, i) => x.n = off.length + i + 1); return off.concat(up); }); };
-let done = new Set();
-try { done = new Set(JSON.parse(localStorage.getItem('gkDone') || '[]')); } catch (e) {}
-const saveDone = () => { try { localStorage.setItem('gkDone', JSON.stringify([...done])); } catch (e) {} };
+const isFav = id => !!(window.GKFavs && window.GKFavs.has(id));
 
 /* ---------- Drill diagram renderer (yards; goal line y=0, field runs down) ---------- */
 const COL = {y:'#ffd23f', r:'#ef4444', b:'#3b82f6', o:'#fb923c', w:'#ffffff', g:'#22c55e', k:'#111827'};
@@ -159,7 +157,7 @@ const homeHref = () => mode === 'one' ? '#one' : '#group';
 const sortS = a => a.slice().sort((x, y) => (!!x.up - !!y.up) || ((y.at || 0) - (x.at || 0)) || (x.n || 0) - (y.n || 0));
 function card(s, meta) {
   const t = topic(s.topic), lv = G.levels[s.level];
-  return `<a class="card${done.has(s.id) ? ' done' : ''}" href="#${s.id}" style="--tc:${t.color}">${meta ? `<span class="no">${esc(t.name)} · ${esc(lv.name)}</span>` : ''}${s.up ? (isVer(s) ? '<em class="ctag up vtag">✓ Verified coach</em>' : '<em class="ctag up">Coach session</em>') : '<em class="ctag up vtag">✓ Verified</em>'}<h3>${esc(s.title)}</h3><div class="tags">${esc(s.subs.join(' · '))}</div>${s.author ? `<div class="by">by ${esc(s.author)}</div>` : ''}</a>`;
+  return `<a class="card${isFav(s.id) ? ' fav' : ''}" href="#${s.id}" style="--tc:${t.color}">${meta ? `<span class="no">${esc(t.name)} · ${esc(lv.name)}</span>` : ''}${s.up ? (isVer(s) ? '<em class="ctag up vtag">✓ Verified coach</em>' : '<em class="ctag up">Coach session</em>') : '<em class="ctag up vtag">✓ Verified</em>'}<h3>${esc(s.title)}</h3><div class="tags">${esc(s.subs.join(' · '))}</div>${s.author ? `<div class="by">by ${esc(s.author)}</div>` : ''}</a>`;
 }
 function home(m) {
   if (m) mode = m;
@@ -236,7 +234,7 @@ function savePDF(s) {
   setTimeout(() => { if (!matchMedia('print').matches) done(); }, 1500);
 }
 function bindSheet(s) {
-  const dn = $('#dn'); if (dn) dn.onchange = e => { e.target.checked ? done.add(s.id) : done.delete(s.id); saveDone(); };
+  const fb = $('#favbtn'); if (fb) fb.onclick = () => window.GKFavs && window.GKFavs.toggle(s.id);
   document.querySelectorAll('[data-go]').forEach(a => a.onclick = e => { e.preventDefault(); document.getElementById(a.dataset.go)?.scrollIntoView({behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth'}); });
   const pb = $('#pdfbtn'); if (pb) pb.onclick = () => savePDF(s);
   if (s.up && G.hooks && G.hooks.afterSession) G.hooks.afterSession(s);
@@ -249,12 +247,15 @@ function sheetHTML(s, preview) {
   const prev = i < 0 ? null : same[i - 1], next = i < 0 ? null : same[i + 1];
   const en = s.end && s.end.name ? s.end : null;
   const P = s.tech.progs, gm = s.game, ov = (G.ovr && G.ovr[s.id]) || {};
-  const prog = (p, j) => `<div class="prog" id="p${j + 1}"><div class="ph"><span class="pn">P${j + 1}</span><h3>${esc(p.name.replace(/^P\d\s*·\s*/, ''))}</h3>${p.min ? `<span class="pmin">${esc(p.min)}</span>` : ''}</div><div class="ptxt">${p.setup ? `<p class="setup">${esc(p.setup)}</p>` : ''}${steps(p.seq)}${p.reps ? `<p class="reps"><b>Reps</b> ${esc(p.reps)}</p>` : ''}${cp(p.cp)}</div>${dg(ov['p' + j] || p.dg, p.cap, 'p' + j)}</div>`;
+  // A coach's video clip plays right under the diagram, on the same page.
+  const mmss = n => Math.floor(n / 60) + ':' + String(Math.round(n % 60)).padStart(2, '0');
+  const withClip = (fig, b) => b && b.vid && b.vid.url ? fig.replace(/<\/figure>$/, `<div class="clip"><video src="${esc(b.vid.url)}" controls playsinline preload="metadata" aria-label="Video clip: ${esc(b.name || 'activity')}"></video><span>▶ Video clip${b.vid.dur ? ' · ' + mmss(b.vid.dur) : ''}</span></div></figure>`) : fig;
+  const prog = (p, j) => `<div class="prog" id="p${j + 1}"><div class="ph"><span class="pn">P${j + 1}</span><h3>${esc(p.name.replace(/^P\d\s*·\s*/, ''))}</h3>${p.min ? `<span class="pmin">${esc(p.min)}</span>` : ''}</div><div class="ptxt">${p.setup ? `<p class="setup">${esc(p.setup)}</p>` : ''}${steps(p.seq)}${p.reps ? `<p class="reps"><b>Reps</b> ${esc(p.reps)}</p>` : ''}${cp(p.cp)}</div>${withClip(dg(ov['p' + j] || p.dg, p.cap, 'p' + j), p)}</div>`;
   const nav = `<div class="pnav">${prev ? `<a href="#${prev.id}" class="pv">← ${esc(prev.title)}</a>` : '<span></span>'}${s.up && s.up.priv ? '<a href="#library">My library</a>' : `<a href="${(isOne(s) ? '#one-topic-' : '#topic-') + s.topic}">All ${esc(t.name)}</a>`}${next ? `<a href="#${next.id}" class="nx">${esc(next.title)} →</a>` : '<span></span>'}</div>`;
   const tmin = s.tech.min || '~20 min', gmin = gm && gm.min || '~20 min';
   const extras = [s.dist && `<div class="cp"><b>Distribution link</b>${esc(s.dist)}</div>`, s.q && `<div class="cp"><b>Questions to ask the GK</b>${list(s.q)}</div>`, s.easier && `<div class="cp ez"><b>Make it easier</b>${esc(s.easier)}</div>`, s.harder && `<div class="cp hd"><b>Make it harder</b>${esc(s.harder)}</div>`].filter(Boolean).join('');
   return `<article class="sheet${preview ? ' preview' : ''}" style="--tc:${t.color}">
-  <div class="sh-head">${preview ? '' : nav}<div class="meta"><span class="pill">${esc(t.name)}</span><span class="pill lv">${esc(lv.name)} · ${esc(lv.who)}</span>${s.moment ? `<span class="pill">${esc(s.moment)}</span>` : ''}${isOne(s) ? '<span class="pill onepill">1-on-1 · 1–2 GKs</span>' : ''}${s.concept ? '<span class="pill cpill">Concept for review</span>' : ''}${s.up && s.up.priv ? '<span class="pill privpill">Private</span>' : ''}${preview ? '' : '<button class="pdfbtn" id="pdfbtn" type="button"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8M4.5 6.5 8 10l3.5-3.5M3 13h10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Download PDF</button>'}${s.up ? (isVer(s) ? '<span class="pill cpill vpill">✓ Verified coach</span>' : '<span class="pill cpill">Coach session</span>') : '<span class="pill cpill vpill">✓ Verified</span>'}</div><h1>${esc(s.title)}</h1><p>${esc(s.objective)}</p></div>
+  <div class="sh-head">${preview ? '' : nav}<div class="meta"><span class="pill">${esc(t.name)}</span><span class="pill lv">${esc(lv.name)} · ${esc(lv.who)}</span>${s.moment ? `<span class="pill">${esc(s.moment)}</span>` : ''}${isOne(s) ? '<span class="pill onepill">1-on-1 · 1–2 GKs</span>' : ''}${s.concept ? '<span class="pill cpill">Concept for review</span>' : ''}${s.up && s.up.priv ? '<span class="pill privpill">Private</span>' : ''}${preview ? '' : `<button class="favbtn" id="favbtn" type="button" aria-pressed="${isFav(s.id)}">${isFav(s.id) ? '★ Favorited' : '☆ Favorite'}</button>`}${preview ? '' : '<button class="pdfbtn" id="pdfbtn" type="button"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8M4.5 6.5 8 10l3.5-3.5M3 13h10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Download PDF</button>'}${s.up ? (isVer(s) ? '<span class="pill cpill vpill">✓ Verified coach</span>' : '<span class="pill cpill">Coach session</span>') : '<span class="pill cpill vpill">✓ Verified</span>'}</div><h1>${esc(s.title)}</h1><p>${esc(s.objective)}</p></div>
   <nav class="flow" aria-label="Session plan">
    <a href="#" data-go="wu" style="flex:1.2"><small>5–10 min</small><b>Warm-up game</b><span>${wu ? esc(wu.name) : 'Coach\'s choice'}</span></a>
    <a href="#" data-go="tech" style="flex:3"><small>${esc(tmin)}</small><b>Technical</b><span>${P.length} progression${P.length > 1 ? 's' : ''}</span></a>
@@ -265,10 +266,10 @@ function sheetHTML(s, preview) {
    <div class="facts"><div><h4>Focus</h4><p>${esc(s.subs.join(' · '))}</p></div><div><h4>Equipment</h4><p>${esc(s.equip)}</p></div>${s.author && (!s.up || preview) ? `<div><h4>Designed by</h4><p>${esc(s.author)}</p></div>` : ''}${s.up && !preview ? `<div><h4>${s.author ? 'Designed by' : 'Uploaded by'}</h4><p id="upby">…</p><div id="upfiles"></div></div>` : ''}</div>${s.up && !preview ? '<div id="upact" class="upact"></div>' : ''}
    <section class="block wu" id="wu"><div class="bh"><h2>Warm-up game</h2><span class="min">5–10 min</span></div><p class="wline">${wu ? `<b>${esc(wu.name)}</b>${s.warm.note ? ` — ${esc(s.warm.note)}` : ''}` : 'No warm-up game in this plan. Coach\'s choice.'}</p></section>
    <section class="block" id="tech"><div class="bh"><h2>Technical</h2><span class="min">${esc(tmin)}</span>${P.length > 1 ? `<span class="jump">${P.map((p, j) => `<a href="#" data-go="p${j + 1}">P${j + 1}</a>`).join('')}</span>` : ''}</div>${s.principles ? cp(s.principles, 'Session principles') : ''}${P.map(prog).join('')}${cp(s.tech.cp, s.tech.cpH || 'Key coaching points for the whole block')}</section>
-   ${gm ? `<section class="block" id="game"><div class="bh"><h2>In goal</h2><span class="min">${esc(gmin)}</span></div><div class="prog"><div class="ph"><span class="pn">G</span><h3>${esc(gm.name)}</h3></div><div class="ptxt">${gm.setup ? `<p class="setup">${esc(gm.setup)}</p>` : ''}${steps(gm.seq)}${gm.reps ? `<p class="reps"><b>Reps</b> ${esc(gm.reps)}</p>` : ''}${gm.score ? `<p class="reps"><b>Scoring</b> ${esc(gm.score)}</p>` : ''}${cp(gm.cp)}</div>${dg(ov.g || gm.dg, gm.cap, 'g')}</div></section>` : `<section class="block" id="game"><div class="bh"><h2>In goal</h2></div><p class="wline">${esc(s.noGame || 'This plan has no separate in-goal block.')}</p></section>`}
-   ${en ? `<section class="block" id="end"><div class="bh"><h2>End of session game</h2><span class="min">${esc(en.min || '5–10 min')}</span></div><div class="prog"><div class="ph"><span class="pn">E</span><h3>${esc(en.name)}</h3></div><div class="ptxt">${en.setup ? `<p class="setup">${esc(en.setup)}</p>` : ''}${steps(en.seq)}${en.reps ? `<p class="reps"><b>Reps</b> ${esc(en.reps)}</p>` : ''}${en.score ? `<p class="reps"><b>Scoring</b> ${esc(en.score)}</p>` : ''}${cp(en.cp)}</div>${(ov.e || en.dg) ? dg(ov.e || en.dg, en.cap, 'e') : ''}</div></section>` : ''}
+   ${gm ? `<section class="block" id="game"><div class="bh"><h2>In goal</h2><span class="min">${esc(gmin)}</span></div><div class="prog"><div class="ph"><span class="pn">G</span><h3>${esc(gm.name)}</h3></div><div class="ptxt">${gm.setup ? `<p class="setup">${esc(gm.setup)}</p>` : ''}${steps(gm.seq)}${gm.reps ? `<p class="reps"><b>Reps</b> ${esc(gm.reps)}</p>` : ''}${gm.score ? `<p class="reps"><b>Scoring</b> ${esc(gm.score)}</p>` : ''}${cp(gm.cp)}</div>${withClip(dg(ov.g || gm.dg, gm.cap, 'g'), gm)}</div></section>` : `<section class="block" id="game"><div class="bh"><h2>In goal</h2></div><p class="wline">${esc(s.noGame || 'This plan has no separate in-goal block.')}</p></section>`}
+   ${en ? `<section class="block" id="end"><div class="bh"><h2>End of session game</h2><span class="min">${esc(en.min || '5–10 min')}</span></div><div class="prog"><div class="ph"><span class="pn">E</span><h3>${esc(en.name)}</h3></div><div class="ptxt">${en.setup ? `<p class="setup">${esc(en.setup)}</p>` : ''}${steps(en.seq)}${en.reps ? `<p class="reps"><b>Reps</b> ${esc(en.reps)}</p>` : ''}${en.score ? `<p class="reps"><b>Scoring</b> ${esc(en.score)}</p>` : ''}${cp(en.cp)}</div>${(ov.e || en.dg) ? withClip(dg(ov.e || en.dg, en.cap, 'e'), en) : ''}</div></section>` : ''}
    <section class="block">${extras ? `<div class="grid4">${extras}</div>` : ''}
-   ${preview ? '' : `<label class="tick"><input type="checkbox" id="dn" ${done.has(s.id) ? 'checked' : ''}> Mark as coached (saved on this device)</label>`}</section>
+</section>
   </div>
   ${preview ? '' : `<div class="foot">${nav}</div><div class="printfoot">GK Technique · gktechnique.xyz${s.author ? ' · Designed by ' + esc(s.author) : ''}</div>`}</article>`;
 }
@@ -289,12 +290,14 @@ function route(keep) {
   const s0 = findS(h);
   const oneH = h === 'one' || h.startsWith('one-topic-');
   if (oneH || (s0 && isOne(s0))) G.newFmt = 'one'; else if (h === 'home' || h === 'group' || h.startsWith('topic-') || s0) G.newFmt = '';
-  const sec = h === 'principles' || h === 'key' || h === 'upload' || h === 'tactics' || h === 'account' || h === 'library' ? h : oneH ? 'one' : h.startsWith('design') ? 'design' : s0 && isOne(s0) ? 'one' : h === 'home' ? 'home' : 'group';
+  const sec = h === 'principles' || h === 'key' || h === 'upload' || h === 'tactics' || h === 'account' || h === 'library' || h === 'favorites' ? h : h === 'coaches' || h.startsWith('coach-') ? 'coaches' : oneH ? 'one' : h.startsWith('design') ? 'design' : s0 && isOne(s0) ? 'one' : h === 'home' ? 'home' : 'group';
   document.querySelectorAll('nav.views a').forEach(a => a.setAttribute('aria-current', a.getAttribute('href') === '#' + sec ? 'page' : 'false'));
   const s = findS(h);
   if (s) session(s);
   else if (h === 'library' && G.views && G.views.library) G.views.library();
-  else if (h === 'account' && G.views && G.views.account) G.views.account(); else if (h === 'principles') principles(); else if (h === 'key') key();
+  else if (h === 'account' && G.views && G.views.account) G.views.account();
+  else if (h === 'favorites' && G.views && G.views.favorites) G.views.favorites();
+  else if ((h === 'coaches' || h.startsWith('coach-')) && G.views && G.views.coaches) G.views.coaches(h); else if (h === 'principles') principles(); else if (h === 'key') key();
   else if (h === 'upload') { location.replace('#design'); return; }
   else if (h.startsWith('edit-') && G.views && G.views.upload) G.views.upload(h.startsWith('edit-') ? h.slice(5) : null);
   else if (h === 'tactics' && G.views && G.views.tactics) G.views.tactics();
@@ -306,6 +309,6 @@ function route(keep) {
   if (!keep) scrollTo(0, 0);
 }
 addEventListener('hashchange', route);
-window.GKapp = {esc, diagram, ARN, sheetHTML, bindSheet, route, rerender: () => { const y = scrollY; route(true); scrollTo(0, y); }, topic, ALL, refresh: () => { const h = location.hash.slice(1) || 'home'; if (h === 'home') landing(); else if (h === 'group' || h === 'one' || h.includes('topic-')) matrix(); else if (h.startsWith('up-')) route(); }};
+window.GKapp = {card, esc, diagram, ARN, sheetHTML, bindSheet, route, rerender: () => { const y = scrollY; route(true); scrollTo(0, y); }, topic, ALL, refresh: () => { const h = location.hash.slice(1) || 'home'; if (h === 'home') landing(); else if (h === 'group' || h === 'one' || h.includes('topic-')) matrix(); else if (h.startsWith('up-')) route(); }};
 route();
 }

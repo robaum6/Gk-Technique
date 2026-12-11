@@ -259,7 +259,9 @@ function blockHTML(b, path, i, isGame, kind) {
     <label>${isGame ? 'Reps / rotation' : 'Reps and progressions'}<input data-p="${path}.reps" value="${esc(b.reps)}" placeholder="e.g. 3 reps each, then flip sides"></label>
     ${isGame ? `<label>Scoring<input data-p="${path}.score" value="${esc(b.score || '')}" placeholder="How the game is scored"></label>` : ''}
     <div class="plab">Coaching points</div>${cps}<button class="btn ghost sm" data-act="addi" data-p="${path}.cp">+ Add coaching point</button>
-   </div><div class="dzdg"><div class="dg">${A.diagram(b.dg || 'G', 'dz' + path).svg}</div><button class="btn" data-act="draw" data-p="${path}">${b.dg && b.dg !== 'G' ? 'Edit diagram' : 'Draw diagram'}</button></div></div>
+   </div><div class="dzdg"><div class="dg">${A.diagram(b.dg || 'G', 'dz' + path).svg}</div><button class="btn" data-act="draw" data-p="${path}">${b.dg && b.dg !== 'G' ? 'Edit diagram' : 'Draw diagram'}</button>
+    <div class="dzclip">${b.vid && b.vid.url ? `<video src="${esc(b.vid.url)}" controls playsinline preload="metadata"></video><button class="btn ghost sm" data-act="rmvid" data-p="${path}">Remove video</button>`
+      : `<label class="btn ghost sm">+ Add a video clip<input type="file" accept="video/*" class="dzvidin" data-vp="${path}" hidden></label><span class="small">30 seconds to 3 minutes, up to 250 MB.</span>`}<span class="status" data-vst="${path}" role="status"></span></div></div></div>
   </div>`;
 }
 function editor() {
@@ -354,6 +356,7 @@ function bindEditor() {
     else if (act === 'nogame') D.s.game = null;
     else if (act === 'addend') D.s.end = blk('End of session game', true);
     else if (act === 'noend') D.s.end = null;
+    else if (act === 'rmvid') { const bk = get(D.s, p); delete bk.vid; }
     else if (act === 'draw') {
       const bk = get(D.s, p);
       return window.GKEditor.open(bk.dg || 'G', {title: 'Diagram · ' + (bk.name || 'Activity'), onSave: dg => { bk.dg = S().dgs(dg) || 'G'; scheduleSave(); const y = scrollY; editor(); scrollTo(0, y); }});
@@ -361,6 +364,27 @@ function bindEditor() {
     scheduleSave();
     const y = scrollY; editor(); scrollTo(0, y);
   };
+  v.addEventListener('change', async e => {
+    const inp = e.target.closest('.dzvidin'); if (!inp) return;
+    e.stopPropagation();
+    const file = inp.files[0], path = inp.dataset.vp, st2 = v.querySelector(`[data-vst="${path}"]`);
+    const say = (t, bad) => { if (st2) { st2.textContent = t; st2.classList.toggle('bad', !!bad); } };
+    if (!file) return;
+    if (!/^video\//.test(file.type)) return say('Choose a video file (MP4 or MOV).', true);
+    if (file.size > 250 * 1024 * 1024) return say('That video is over 250 MB. Trim it or record at 720p, then try again.', true);
+    say('Checking the length…');
+    const dur = await new Promise(res => { const el = document.createElement('video'); el.preload = 'metadata'; el.onloadedmetadata = () => { res(el.duration); URL.revokeObjectURL(el.src); }; el.onerror = () => res(NaN); el.src = URL.createObjectURL(file); });
+    if (!isFinite(dur)) return say('Could not read that video. Try an MP4 file.', true);
+    if (dur < 29.5) return say(`That clip is ${Math.round(dur)} seconds. Clips need to be at least 30 seconds.`, true);
+    if (dur > 181) return say(`That clip is ${Math.floor(dur / 60)}:${String(Math.round(dur % 60)).padStart(2, '0')}. Clips can be up to 3 minutes.`, true);
+    say('Uploading… this can take a minute on a phone connection. Keep this page open.');
+    inp.disabled = true;
+    try {
+      const assets = await window.claude.use('assets'), r = await assets.upload(file);
+      const bk = get(D.s, path); bk.vid = {url: r.url, dur: Math.round(dur), name: file.name.slice(0, 120)};
+      scheduleSave(); const y = scrollY; editor(); scrollTo(0, y);
+    } catch (er) { inp.disabled = false; say('Upload failed: ' + S().errText(er), true); }
+  });
   $('#dzsave').onclick = () => saveDraft();
   $('#dzpub').onclick = () => publish();
   S().bindVis('dzvis', v => { D.priv = v; const b = $('#dzpub'); if (b) b.textContent = pubLabel(); scheduleSave(); });

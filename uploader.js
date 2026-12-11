@@ -23,6 +23,8 @@ const block = (b, isGame) => {
   if (!b || typeof b !== 'object') return null;
   const o = {name: str(b.name, 120) || (isGame ? 'In-goal activity' : 'Activity'), min: str(b.min, 40), setup: str(b.setup, 900), seq: arr(b.seq, 16, 500), reps: str(b.reps, 400), cp: arr(b.cp, 14, 300), dg: dgs(b.dg)};
   if (isGame) o.score = str(b.score, 400);
+  const v = b.vid;
+  if (v && typeof v === 'object' && typeof v.url === 'string' && /^https:\/\//.test(v.url) && v.url.length < 1200) o.vid = {url: v.url, dur: Math.max(0, Math.min(600, Number(v.dur) || 0)), name: str(v.name, 120)};
   return o;
 };
 function clean(o) {
@@ -60,6 +62,8 @@ const rebuild = () => {
   G.community = [...byCoach.values()].flat();
   const h = location.hash.slice(1);
   if (h === 'library' && !document.querySelector('.edm')) { libView(); return; }
+  if (h === 'favorites' && G.views.favorites) { G.views.favorites(); return; }
+  if ((h === 'coaches' || h.startsWith('coach-')) && G.views.coaches) { const ae = document.activeElement; if (!(ae && ae.closest && ae.closest('.coachidx input'))) G.views.coaches(h); return; }
   if (h === 'home' || h === '' || h === 'group' || h === 'one' || h.includes('topic-')) A.refresh();
   else if (h.startsWith('up-') && !document.querySelector('.edm')) { if (/Loading coach upload/.test(($('#view h1') || {}).textContent || '')) A.route(); else if (G.community.some(x => x.id === h) || G.mine.some(x => x.id === h)) A.rerender(); }
 };
@@ -494,7 +498,7 @@ G.hooks.afterSession = async (s) => {
   if (by) {
     let name = '';
     try { const ps = user ? await user.profiles([s.up.uid]) : {}; name = (ps[s.up.uid] && ps[s.up.uid].name) || ''; } catch (e) {}
-    by.textContent = (s.author || (s.up.uid === me ? 'You' : name || 'A coach')) + (s.at ? ' · ' + new Date(s.at).toLocaleDateString() : '');
+    by.innerHTML = (s.up.priv ? esc(s.author || 'You') : `<a href="#coach-${esc(s.up.uid)}">${esc(s.author || (s.up.uid === me ? 'You' : name || 'A coach'))}</a>`) + (s.at ? ' · ' + new Date(s.at).toLocaleDateString() : '');
   }
 };
 function confirmBox(text, onYes) {
