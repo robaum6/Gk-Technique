@@ -71,15 +71,17 @@ export default async (request) => {
       body: JSON.stringify({file: {display_name: 'gk-' + Date.now()}})});
     const up = r.headers.get('x-goog-upload-url');
     if (!r.ok || !up) { let m = ''; try { m = (await r.json()).error.message; } catch (e) {} return json(502, 'Could not start the upload' + (m ? ': ' + m : '.')); }
-    return new Response(JSON.stringify({upload: up}), {headers: {'content-type': 'application/json'}});
+    // Google says how big each piece must be (a multiple of this, except the last).
+    const gran = parseInt(r.headers.get('x-goog-upload-chunk-granularity'), 10) || 262144;
+    return new Response(JSON.stringify({upload: up, gran}), {headers: {'content-type': 'application/json'}});
   }
   if (step === 'chunk') {
     const up = request.headers.get('x-gk-upload') || '', off = request.headers.get('x-gk-offset') || '0', last = request.headers.get('x-gk-last') === '1';
     if (!up.startsWith(G + '/upload/')) return json(400, 'Bad upload address.');
     const bytes = await request.arrayBuffer();
-    if (bytes.byteLength > 9 * 1024 * 1024) return json(400, 'Piece too big.');
+    if (bytes.byteLength > 17 * 1024 * 1024) return json(400, 'Piece too big.');
     const r = await fetch(up, {method: 'POST', headers: {'Content-Length': String(bytes.byteLength), 'X-Goog-Upload-Offset': off, 'X-Goog-Upload-Command': last ? 'upload, finalize' : 'upload'}, body: bytes});
-    if (!r.ok) return json(502, 'Upload failed (' + r.status + '). Try again.');
+    if (!r.ok) { let m = ''; try { m = (await r.text()).slice(0, 200); } catch (e) {} console.log('[video] chunk ' + off + ' -> ' + r.status + ' ' + m); return json(502, 'Upload failed (' + r.status + ')' + (m ? ': ' + m : '') + '. Try again.'); }
     if (!last) return new Response('{"ok":true}', {headers: {'content-type': 'application/json'}});
     const f = (await r.json()).file || {};
     return new Response(JSON.stringify({name: f.name, uri: f.uri, mime: f.mimeType}), {headers: {'content-type': 'application/json'}});
@@ -88,11 +90,13 @@ export default async (request) => {
   // 2b. What to watch: a YouTube link, or a video uploaded above.
   let body;
   try { body = await request.json(); } catch (e) { return json(400, 'Bad request.'); }
-  const file = body.file && typeof body.file.uri === 'string' && body.file.uri.startsWith(G + '/') && /^files\/[\w-]+$/.test(body.file.name || '') ? body.file : null;
+  const okFile = f => f && typeof f.uri === 'string' && f.uri.startsWith(G + '/') && /^files\/[\w-]+$/.test(f.name || '');
+  const files = (Array.isArray(body.files) ? body.files : body.file ? [body.file] : []).filter(okFile).slice(0, 4);
+  const file = files[0] || null;
   const id = file ? null : youtubeId(body.url || '');
   if (!file && !id) return json(400, 'That does not look like a YouTube link. For Instagram, TikTok or Facebook, save the video to your phone and upload it instead.');
-  const note = typeof body.note === 'string' ? body.note.slice(0, 1000) : '';
-  const media = file ? {file_data: {mime_type: String(file.mime || 'video/mp4'), file_uri: file.uri}} : {file_data: {file_uri: 'https://www.youtube.com/watch?v=' + id}};
+  const note = (typeof body.note === 'string' ? body.note.slice(0, 1000) : '') + (files.length > 1 ? `\n(There are ${files.length} videos, in order. Treat them as parts of one session and keep the drills in that order.)` : '');
+  const mediaParts = file ? files.map(f => ({file_data: {mime_type: String(f.mime || 'video/mp4'), file_uri: f.uri}})) : [{file_data: {file_uri: 'https://www.youtube.com/watch?v=' + id}}];
 
   // 3. Ask Gemini to watch it, streaming so long videos don't time out.
   // Netlify needs the response to start within 40 seconds, but Gemini can take longer to watch a video.
@@ -110,12 +114,12 @@ export default async (request) => {
       send(': started\n\n');
       try {
         // An uploaded video needs a moment on Google's side before it can be watched.
-        if (file) {
+        for (const [k, f] of files.entries()) {
           for (let n = 0; n < 60; n++) {
-            const r = await fetch(G + '/v1beta/' + file.name, {headers: {'x-goog-api-key': key}});
+            const r = await fetch(G + '/v1beta/' + f.name, {headers: {'x-goog-api-key': key}});
             const st = r.ok ? (await r.json()).state : 'FAILED';
             if (st === 'ACTIVE') break;
-            if (st === 'FAILED') return fail('Google could not read that video file. Try an MP4 file.');
+            if (st === 'FAILED') return fail('Google could not read video ' + (k + 1) + '. Try an MP4 file.');
             await new Promise(res => setTimeout(res, 3000));
           }
         }
@@ -126,7 +130,7 @@ export default async (request) => {
             method: 'POST',
             headers: {'content-type': 'application/json', 'x-goog-api-key': key},
             body: JSON.stringify({
-              contents: [{parts: [Object.assign({}, media, meta ? {video_metadata: {fps: 2}} : {}), {text: PROMPT(note)}]}],
+              contents: [{parts: [...mediaParts.map(m => Object.assign({}, m, meta ? {video_metadata: {fps: 2}} : {})), {text: PROMPT(note.trim())}]}],
               generationConfig: {temperature: 0.3, maxOutputTokens: 6000}
             })
           });
