@@ -238,6 +238,8 @@ window.GKAuth = {
   },
   verified: async () => { if (!current) return false; try { return (await getDoc(fdoc(fs, 'ver/' + current.uid))).exists(); } catch (e) { return false; } },
   // Everything this coach has saved, as plain data.
+  // Coach or goalkeeper, on the public users list so the Coaches page can leave goalkeepers out.
+  setPublicRole: async role => { if (!current) return; await setDoc(fdoc(fs, 'users/' + current.uid), {name: (current.displayName || (current.email || '').split('@')[0] || 'Coach').slice(0, 80), role: role === 'keeper' ? 'keeper' : 'coach'}, {merge: true}); },
   exportData: async () => {
     if (!current) throw new Error('Sign in first.');
     const u = current.uid, rows = async p => { try { return (await getDocs(fcol(fs, p))).docs.map(d => Object.assign({id: d.id}, d.data())); } catch (e) { return []; } };

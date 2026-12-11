@@ -6,7 +6,7 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
   const S = () => window.GKStore, A = () => window.GKapp;
   G.profiles = G.profiles || {};
-  let q = '', verOnly = false, sub = null;
+  let q = '', verOnly = false, sub = null, usub = null, accounts = {};
 
   // Start listening to profiles once the database is ready.
   function listen() {
@@ -16,6 +16,14 @@
       const m = {};
       snap.docs.forEach(d => { const v = d.data(); if (v && v.on) m[d.id] = v; });
       G.profiles = m;
+      const h = location.hash.slice(1);
+      const ae = document.activeElement; if ((h === 'coaches' || h.startsWith('coach-')) && !(ae && ae.closest && ae.closest('.coachidx input'))) view(h);
+    }, () => {});
+    // Every account on the site; goalkeeper accounts are left out.
+    usub = st.db.collection('users').onSnapshot(snap => {
+      const m = {};
+      snap.docs.forEach(d => { const v = d.data(); if (v && v.role !== 'keeper' && typeof v.name === 'string' && v.name.trim()) m[d.id] = v.name.trim(); });
+      accounts = m;
       const h = location.hash.slice(1);
       const ae = document.activeElement; if ((h === 'coaches' || h.startsWith('coach-')) && !(ae && ae.closest && ae.closest('.coachidx input'))) view(h);
     }, () => {});
@@ -32,10 +40,11 @@
       if (s.author && !c.author) c.author = s.author;
     }
     for (const uid of Object.keys(G.profiles)) by[uid] = by[uid] || {uid, sessions: [], author: ''};
+    for (const uid of Object.keys(accounts)) by[uid] = by[uid] || {uid, sessions: [], author: ''};
     return Object.values(by).map(c => {
       const p = G.profiles[c.uid] || null;
       const topics = [...new Set(c.sessions.map(s => s.topic))];
-      return Object.assign(c, {p, name: (p && p.name) || c.author || 'Coach', topics, ver: G.verified && G.verified.has(c.uid)});
+      return Object.assign(c, {p, name: (p && p.name) || accounts[c.uid] || c.author || 'Coach', topics, ver: G.verified && G.verified.has(c.uid)});
     }).sort((a, b) => (b.ver - a.ver) || (!!b.p - !!a.p) || (b.sessions.length - a.sessions.length) || a.name.localeCompare(b.name));
   }
   const tname = k => { try { return A().topic(k).name; } catch (e) { return k; } };
@@ -57,9 +66,9 @@
       <div class="wrap"><p class="small cnum" role="status">${list.length} coach${list.length === 1 ? '' : 'es'}${words.length || verOnly ? ' found' : ''}</p>
       ${list.length ? `<div class="cgrid">${list.map(c => `<a class="ccard" href="#coach-${esc(c.uid)}">${avatar(c)}<span class="cbody"><b>${esc(c.name)}${c.ver ? ' <em class="cver">✓ Verified</em>' : ''}</b>
         ${c.p && (c.p.role || c.p.club || c.p.loc) ? `<span class="cmeta">${esc([c.p.role, c.p.club, c.p.loc].filter(Boolean).join(' · '))}</span>` : ''}
-        <span class="cmeta">${c.sessions.length} public session${c.sessions.length === 1 ? '' : 's'}${c.topics.length ? ' · ' + esc(c.topics.slice(0, 3).map(tname).join(', ')) : ''}</span></span></a>`).join('')}</div>`
+        <span class="cmeta">${c.sessions.length ? c.sessions.length + ' public session' + (c.sessions.length === 1 ? '' : 's') : 'No public sessions yet'}${c.topics.length ? ' · ' + esc(c.topics.slice(0, 3).map(tname).join(', ')) : ''}</span></span></a>`).join('')}</div>`
         : `<p>${all.length ? 'No coaches match that search.' : 'No coaches yet. Publish a public session and you\'ll appear here.'}</p>`}
-      <p class="small cfoot">Coaches appear here once they publish a public session. Add a photo, club and bio in <a href="#account">Settings → Public coach profile</a>.</p></div>`;
+      <p class="small cfoot">Every coach with an account is listed here. Add a photo, club and bio in <a href="#account">Settings → Public coach profile</a>.</p></div>`;
     const inp = $('#cq');
     inp.oninput = () => { q = inp.value; const pos = inp.selectionStart; view('coaches'); const n = $('#cq'); n.focus(); try { n.setSelectionRange(pos, pos); } catch (e) {} };
     $('#cver').onclick = () => { verOnly = !verOnly; view('coaches'); };
@@ -72,7 +81,7 @@
     const facts = [['Club', p.club], ['Role', p.role], ['Location', p.loc], ['Qualifications', p.lic], ['Experience', p.yrs ? p.yrs + (/^\d+$/.test(p.yrs) ? ' years' : '') : ''], ['Ages coached', p.ages]].filter(f => f[1]);
     const me = S() && S().me === uid;
     v.innerHTML = `<section class="hero compact"><div class="wrap cpage">${avatar(c, true)}<div><h1>${esc(c.name)}</h1>
-      <p>${c.ver ? '<em class="cver">✓ Verified coach</em> ' : ''}${c.sessions.length} public session${c.sessions.length === 1 ? '' : 's'}</p>
+      <p>${c.ver ? '<em class="cver">✓ Verified coach</em> ' : ''}${c.sessions.length ? c.sessions.length + ' public session' + (c.sessions.length === 1 ? '' : 's') : 'No public sessions yet'}</p>
       ${me ? `<p><a class="btn" href="#account">${c.p ? 'Edit my profile' : 'Create my profile'}</a></p>` : ''}</div></div></section>
       <div class="wrap">
       ${c.p ? `<div class="cprof">${p.bio ? `<p class="cbio">${esc(p.bio).replace(/\n/g, '<br>')}</p>` : ''}

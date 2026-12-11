@@ -111,6 +111,7 @@
         if (role === 'keeper' && (location.hash === '' || location.hash === '#home')) location.hash = 'portal';
       }
       lsSet(PEND, null); lsSet('gkRole:' + uid, role); announce(); rerender();
+      syncPublic();
     }, () => {}));
     // Carry over quiz scores from this device, then follow the account's scores.
     const carry = lsGet(LS) || {};
@@ -121,9 +122,13 @@
     }, () => {}));
   }, 400);
 
+  // Keep the account type on the public users list in step (the Coaches page lists every coach account).
+  async function syncPublic() {
+    try { const d = await S().db.doc('users/' + uid).get(); if (!d.exists || d.data().role !== role) await window.GKAuth.setPublicRole(role); } catch (e) {}
+  }
   async function setRole(r) {
     role = r === 'keeper' ? 'keeper' : 'coach';
-    if (uid) { lsSet('gkRole:' + uid, role); await S().db.doc(base() + 'prefs/me').set({role, at: Date.now()}); }
+    if (uid) { lsSet('gkRole:' + uid, role); await S().db.doc(base() + 'prefs/me').set({role, at: Date.now()}); syncPublic(); }
     announce();
   }
   async function saveScore(t, got, total) {
