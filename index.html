@@ -460,6 +460,8 @@ body.keeper a[href^="#design"],body.keeper a[href^="#edit-"],body.keeper .hband2
 .mrgoal .gf{fill:none;stroke:var(--ink);stroke-width:4}.mrgoal .gz{fill:#2e7dd7}.mrgoal .gt{font:700 12px system-ui;fill:var(--ink);text-anchor:middle}.mrgoal .gl{stroke:var(--mute);stroke-width:2}
 .mrbox .pf{fill:#2f8a4e22;stroke:none}.mrbox .pz{fill:#2e7dd7}.mrbox .pl{fill:none;stroke:var(--mute);stroke-width:1.5}.mrbox .pg{fill:var(--ink)}.mrbox .pt{font:700 11px system-ui;fill:var(--ink);text-anchor:middle}
 .mrmoments select[data-det]{width:auto!important;min-height:34px;padding:4px 8px}
+.mrmoments select.mrtype{width:auto!important;min-height:34px;padding:4px 8px;font-weight:700}
+.mrhead{flex-wrap:wrap;justify-content:flex-start}
 </style>
 <footer>Goalkeeper session plans by topic and level. Adjust distances and service to suit your group.</footer>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>

@@ -126,7 +126,15 @@
     });
   }
   const parse = text => JSON.parse(text.replace(/^```(json)?/m, '').replace(/```\s*$/m, '').trim());
-  const cleanMoments = arr => (Array.isArray(arr) ? arr : []).slice(0, 300).map(m => Object.assign({v: Math.max(1, Math.min(4, parseInt(m.v, 10) || 1)), t: String(m.t || '0:00').slice(0, 8), type: TYPES[m.type] ? m.type : 'positioning', result: RES[m.result] ? m.result : 'ok', note: String(m.note || '').slice(0, 400), chk: m.sure === false}, statFields(m)));
+  // The AI's answer doesn't always have the same shape (sometimes a list, sometimes wrapped in another object): find the review in it.
+  const shape = j => {
+    if (Array.isArray(j)) { const objs = j.filter(x => x && typeof x === 'object'); if (objs.length && objs.every(x => 't' in x || 'type' in x)) return {moments: objs}; const all = objs.map(shape); return {summary: all.map(x => x.summary || '').filter(Boolean).join(' '), keeper: (all.find(x => x.keeper) || {}).keeper || '', strengths: all.flatMap(x => x.strengths || []), workOn: all.flatMap(x => x.workOn || []), topics: all.flatMap(x => x.topics || []), moments: all.flatMap(x => x.moments || [])}; }
+    if (!j || typeof j !== 'object') return {};
+    if (Array.isArray(j.moments)) return j;
+    for (const v of Object.values(j)) if (v && typeof v === 'object') { const k = shape(v); if (Array.isArray(k.moments) && k.moments.length) return Object.assign({}, j, k); }
+    return j;
+  };
+  const cleanMoments = arr => (Array.isArray(arr) ? arr : []).slice(0, 300).map(m => Object.assign({v: Math.max(1, Math.min(4, parseInt(m.v, 10) || 1)), t: String(m.t || '0:00').slice(0, 8), type: TYPES[m.type] ? m.type : 'positioning', result: RES[m.result] ? m.result : 'ok', note: String(m.note || '').slice(0, 400), chk: m.sure === false || m.chk === true}, statFields(m)));
   const byCount = (lists, n) => { const c = new Map(); lists.flat().forEach(x => { const k = String(x).trim(); if (k) c.set(k, (c.get(k) || 0) + 1); }); return [...c.entries()].sort((a, b) => b[1] - a[1]).slice(0, n).map(e => e[0]); };
 
   const running = {};
@@ -176,7 +184,7 @@
       if (!parts.length) {
         // A YouTube video whose length is unknown: try it whole, and split it if Google says it's too long.
         say('AI is watching the match. This can take a few minutes for long videos…');
-        try { results = [await call({mode: 'match'}, 'AI is watching the match and logging moments…').then(parse)]; results[0].v = 1; }
+        try { const j0 = shape(await call({mode: 'match'}, 'AI is watching the match and logging moments…').then(parse)); results = [{v: 1, summary: String(j0.summary || ''), keeper: String(j0.keeper || ''), strengths: (j0.strengths || []).flat(3).map(String), workOn: (j0.workOn || []).flat(3).map(String), topics: (j0.topics || []).flat(3).map(String), moments: cleanMoments(j0.moments)}]; }
         catch (e) {
           const m = /TOO_LONG (\d+)/.exec((e && e.message) || ''); if (!m) throw e;
           doc.len = Math.ceil(+m[1] / 95 * 1.03); parts = parts20(1, doc.len);
@@ -190,9 +198,16 @@
           const lab = parts.length > 1 ? `Watching part ${k + 1} of ${parts.length}${doc.videos && doc.videos.length > 1 ? ' (video ' + p.v + ')' : ''}${whole ? '' : ' · ' + mmss(p.start) + '–' + mmss(p.end)}…` : 'AI is watching the match and logging moments…';
           say(lab);
           let j;
-          try { j = parse(await call(Object.assign({mode: 'match'}, whole ? (doc.yt ? {} : {only: p.v}) : {seg: p}), lab)); }
-          catch (e) { if (!doc.yt && /not found|NOT_FOUND|PERMISSION|does not exist|expired/i.test(e.message || '')) { gFiles = null; await prepare(); j = parse(await call(Object.assign({mode: 'match'}, whole ? {only: p.v} : {seg: p}), lab)); } else throw e; }
-          j.v = p.v;
+          const watch = async () => shape(parse(await call(Object.assign({mode: 'match'}, whole ? (doc.yt ? {} : {only: p.v}) : {seg: p}), lab)));
+          try {
+            j = await watch();
+            // Almost nothing from a long stretch of a match usually means the AI slipped: watch it once more and keep the better answer.
+            if ((j.moments || []).length < 3 && (whole || p.end - p.start >= 600)) { say(lab + ' (watching that part again)'); try { const j2 = await watch(); if ((j2.moments || []).length > (j.moments || []).length) j = j2; } catch (e) {} }
+          }
+          catch (e) { if (!doc.yt && /not found|NOT_FOUND|PERMISSION|does not exist|expired/i.test(e.message || '')) { gFiles = null; await prepare(); j = await watch(); } else throw e; }
+          // Keep only cleaned-up fields: the AI's raw answer can hold lists inside lists, which the database refuses.
+          const str = x => (Array.isArray(x) ? x.flat(3) : []).map(y => String(y)).filter(Boolean).slice(0, 8);
+          j = {v: p.v, summary: String(j.summary || ''), keeper: String(j.keeper || ''), strengths: str(j.strengths), workOn: str(j.workOn), topics: str(j.topics), moments: cleanMoments(j.moments).map(m => Object.assign(m, {v: p.v}))};
           results.push(j);
           await store({partial: {key, done: results}, status: 'analysing'});
         }
@@ -208,7 +223,7 @@
       out.keeperSeen = doc.keeperOk || String((results.find(j => j.keeper) || {}).keeper || '').slice(0, 200);
       // 5. Close check: re-watch about 25 seconds around each moment at a higher frame rate, to confirm it's our keeper and pin the exact second.
       if (moments.length && (doc.yt || gFiles)) {
-        const B = 8, batches = [];
+        const B = 6, batches = [];
         for (let i = 0; i < moments.length; i += B) batches.push(moments.slice(i, i + B));
         let checked = 0, one = false;
         const check = async group => {
@@ -222,6 +237,13 @@
             if (c.t && t >= w.s - 2 && t <= w.e + 2) m.t = mmss(t);
             if (TYPES[c.type]) m.type = c.type;
             if (RES[c.result]) m.result = c.result;
+            // Held or not decides catch vs parry, and a claimed cross.
+            const was = m.type;
+            if (c.held === true && ['save', 'parry'].includes(m.type)) { m.type = 'catch'; delete m.reb; }
+            if (c.held === false && m.type === 'catch') m.type = 'parry';
+            if (c.held === true && m.type === 'cross' && !c.cx) m.cx = 'claimed';
+            // If the close look changed what happened, the old note is wrong too: use what the AI now sees.
+            if (c.what && !c.note && m.type !== was) m.note = String(c.what).slice(0, 400);
             if (c.note) m.note = String(c.note).slice(0, 400);
             const sf = statFields(c); ['diff', 'to', 'cx', 'done', 'won'].forEach(k => { if (k in sf) m[k] = sf[k]; });
           });
@@ -377,7 +399,7 @@
         ${cur.checked ? `<p class="small">Each moment was re-watched closely to confirm it's your keeper and the exact time${cur.checked.dropped ? `; ${cur.checked.dropped} belonging to the other keeper ${cur.checked.dropped === 1 ? 'was' : 'were'} removed` : ''}${cur.checked.batches < cur.checked.of ? ` (${cur.checked.of - cur.checked.batches} group${cur.checked.of - cur.checked.batches === 1 ? '' : 's'} couldn't be checked)` : ''}. Moments marked <em class="mrchk">Check</em> need a look.</p>` : ''}${cur.keeperSeen ? `<p class="small">AI followed: ${esc(cur.keeperSeen)}</p>` : ''}
         <div class="filters mrf">${FILTERS.map(([k, l]) => `<button class="chip" data-mf="${k}" aria-pressed="${filt === k}">${l} <span class="small">${cnt(x => inFilter(x, k))}</span></button>`).join('')}</div>
         <ul class="mrmoments">${ms.map((x, k) => inFilter(x, filt) ? `<li class="r-${x.result}"><button class="mrtime" data-go="${k}" aria-label="Play from ${esc(x.t)}">▶ ${esc(x.t)}${vids.length > 1 ? ' · V' + x.v : ''}</button>
-          <span class="mrbody"><span class="mrhead"><b>${esc(TYPES[x.type])}</b>${x.chk ? '<em class="mrchk" title="The AI wasn\'t sure this is your keeper">Check</em>' : ''}<select data-res="${k}" aria-label="Rating">${Object.entries(RES).map(([v, l]) => `<option value="${v}" ${x.result === v ? 'selected' : ''}>${l}</option>`).join('')}</select>${detailSel(x, k)}</span>
+          <span class="mrbody"><span class="mrhead"><select class="mrtype" data-type="${k}" aria-label="Type">${Object.entries(TYPES).map(([v, l]) => `<option value="${v}" ${x.type === v ? 'selected' : ''}>${l}</option>`).join('')}</select>${x.chk ? '<em class="mrchk" title="The AI wasn\'t sure this is your keeper">Check</em>' : ''}<select data-res="${k}" aria-label="Rating">${Object.entries(RES).map(([v, l]) => `<option value="${v}" ${x.result === v ? 'selected' : ''}>${l}</option>`).join('')}</select>${detailSel(x, k)}</span>
           <textarea data-note="${k}" rows="2" aria-label="Note">${esc(x.note)}</textarea></span><button class="ib" data-del="${k}" aria-label="Delete moment">×</button></li>` : '').join('')}</ul>
         <details class="mradd"><summary>+ Add a moment the AI missed</summary><div class="rowf">
           <input id="mat" placeholder="Time, e.g. 23:15" style="max-width:130px">${vids.length > 1 ? `<select id="mav">${vids.map((v, k) => `<option value="${k + 1}">Video ${k + 1}</option>`).join('')}</select>` : ''}
@@ -400,6 +422,11 @@
     };
     document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => go(cur.moments[+b.dataset.go]));
     document.querySelectorAll('[data-res]').forEach(s => s.onchange = () => { cur.moments[+s.dataset.res].result = s.value; s.closest('li').className = 'r-' + s.value; delete cur.moments[+s.dataset.res].chk; const tag = s.closest('li').querySelector('.mrchk'); if (tag) tag.remove(); save(); });
+    document.querySelectorAll('[data-type]').forEach(sel => sel.onchange = () => {
+      const m = cur.moments[+sel.dataset.type]; m.type = sel.value; delete m.chk;
+      if (SHOT_T.includes(m.type) && !m.diff) m.diff = 'medium';
+      save(); const y = scrollY; review(id); scrollTo(0, y);   // redraw so the stats and the extra choice update
+    });
     document.querySelectorAll('[data-det]').forEach(sel => sel.onchange = () => {
       const m = cur.moments[+sel.dataset.det], key = sel.dataset.key, v = sel.value;
       if (key === 'done' || key === 'won') m[key] = v === 'true'; else if (v) m[key] = v; else delete m[key];
