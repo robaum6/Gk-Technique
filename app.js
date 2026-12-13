@@ -304,7 +304,7 @@ function route(keep) {
   const s0 = findS(h);
   const oneH = h === 'one' || h.startsWith('one-topic-');
   if (oneH || (s0 && isOne(s0))) G.newFmt = 'one'; else if (h === 'home' || h === 'group' || h.startsWith('topic-') || s0) G.newFmt = '';
-  const sec = h === 'principles' || h === 'key' || h === 'upload' || h === 'tactics' || h === 'account' || h === 'library' || h === 'favorites' || h === 'portal' ? h : h === 'quizzes' || h.startsWith('quiz-') || h.startsWith('cquiz-') ? 'quizzes' : h === 'matches' || h.startsWith('match-') ? 'matches' : h === 'coaches' || h.startsWith('coach-') ? 'coaches' : oneH ? 'one' : h.startsWith('design') ? 'design' : s0 && isOne(s0) ? 'one' : h === 'home' ? 'home' : 'group';
+  const sec = h === 'principles' || h === 'key' || h === 'upload' || h === 'tactics' || h === 'account' || h === 'library' || h === 'favorites' || h === 'portal' ? h : h.startsWith('library-') ? 'library' : h === 'quizzes' || h.startsWith('quiz-') || h.startsWith('cquiz-') ? 'quizzes' : h === 'matches' || h.startsWith('match-') ? 'matches' : h === 'coaches' || h.startsWith('coach-') ? 'coaches' : oneH ? 'one' : h.startsWith('design') ? 'design' : s0 && isOne(s0) ? 'one' : h === 'home' ? 'home' : 'group';
   document.querySelectorAll('nav.views a').forEach(a => a.setAttribute('aria-current', a.getAttribute('href') === '#' + (keeper && sec === 'portal' ? 'home' : sec) ? 'page' : 'false'));
   const s = findS(h);
   if (window.GKRole && GKRole.get() === 'keeper' && (h === 'upload' || h === 'design' || h.startsWith('design-') || h.startsWith('edit-'))) {
@@ -313,7 +313,7 @@ function route(keep) {
     if (!keep) scrollTo(0, 0); return;
   }
   if (s) session(s);
-  else if (h === 'library' && G.views && G.views.library) G.views.library();
+  else if ((h === 'library' || h.startsWith('library-')) && G.views && G.views.library) G.views.library(h.slice(8) || undefined);
   else if (h === 'account' && G.views && G.views.account) G.views.account();
   else if (h === 'favorites' && G.views && G.views.favorites) G.views.favorites();
   else if (h === 'portal' && G.views && G.views.portal) G.views.portal();

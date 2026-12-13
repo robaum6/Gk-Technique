@@ -61,7 +61,7 @@ const findUp = sid => G.community.find(x => x.up.sid === sid) || G.mine.find(x =
 const rebuild = () => {
   G.community = [...byCoach.values()].flat();
   const h = location.hash.slice(1);
-  if (h === 'library' && !document.querySelector('.edm')) { libView(); return; }
+  if ((h === 'library' || h.startsWith('library-')) && !document.querySelector('.edm')) { libView(h.slice(8) || undefined); return; }
   if (h === 'favorites' && G.views.favorites) { G.views.favorites(); return; }
   if ((h === 'coaches' || h.startsWith('coach-')) && G.views.coaches) { const ae = document.activeElement; if (!(ae && ae.closest && ae.closest('.coachidx input'))) G.views.coaches(h); return; }
   if (h === 'home' || h === '' || h === 'group' || h === 'one' || h.includes('topic-')) A.refresh();
@@ -581,21 +581,39 @@ async function setVis(s, priv) {
 
 /* ---------- My library ---------- */
 let libF = 'all';
-function libView() {
+function libView(tid) {
   const v = $('#view');
-  if (!ready) { v.innerHTML = msg('My library', 'Connecting…'); setTimeout(() => { if (location.hash === '#library') libView(); }, 400); return; }
+  if (!ready) { v.innerHTML = msg('My library', 'Connecting…'); setTimeout(() => { if (location.hash.startsWith('#library')) libView(tid); }, 400); return; }
   if (!db || !me) { v.innerHTML = msg('My library', 'Sign in to keep your own library of sessions, public or private.', '<p><button class="btn pri" onclick="window.GKSignIn && GKSignIn()">Sign in or create an account</button></p>'); return; }
+  const t = tid ? G.topics.find(x => x.id === tid) : null;
+  if (tid && !t) { location.replace('#library'); return; }
   const pub = G.community.filter(x => x.up.uid === me), all = pub.concat(G.mine).sort((a, b) => (b.at || 0) - (a.at || 0));
   const list = all.filter(x => libF === 'all' || (libF === 'priv') === !!x.up.priv);
-  const chip = (k, t, n) => `<button class="chip" data-lf="${k}" aria-pressed="${libF === k}">${t} <span class="small">${n}</span></button>`;
-  v.innerHTML = `<div class="wrap page up lib"><h1>My library</h1>
-   <p>Every session you've made. Public sessions are live in the program for every coach. Private ones stay here, and only you can see them. Switch any session either way at any time.</p>
-   <div class="row libtop"><a class="btn pri" href="#design-new">Design a session</a><a class="btn ghost" href="#design">My drafts</a></div>
-   <div class="filters">${chip('all', 'All', all.length)}${chip('pub', 'Public', pub.length)}${chip('priv', 'Private', G.mine.length)}</div>
-   ${list.length ? `<ul class="dzlist liblist">${list.map(s => `<li><a href="#${esc(s.id)}"><b>${esc(s.title)}</b><span>${s.up.priv ? '<em class="vtag priv">Private</em>' : '<em class="vtag">Public</em>'}${esc(A.topic(s.topic).name)} · ${esc(G.levels[s.level].name)} · ${s.fmt === 'one' ? '1-on-1' : 'Group'}</span></a><span class="libb"><a class="btn" href="#design-up-${esc(s.up.sid)}">Edit</a><button class="btn ghost" data-lv="${esc(s.up.sid)}">${s.up.priv ? 'Make public' : 'Make private'}</button></span></li>`).join('')}</ul>`
-     : `<p class="small">${all.length ? 'Nothing here with this filter.' : 'No sessions yet. Design or upload one and it lands here.'}</p>`}
-   <p class="status" id="libst" role="status"></p></div>`;
-  v.querySelectorAll('[data-lf]').forEach(b => b.onclick = () => { libF = b.dataset.lf; libView(); });
+  const L = Object.entries(G.levels);
+  // Same layout as the topics page: topic chips and filter chips in the header, then topic tiles, or one topic's sessions by level.
+  const tchips = [[null, 'All topics'], ...G.topics.map(x => [x.id, x.name])].map(([id, nm]) => `<a class="chip" href="#library${id ? '-' + id : ''}" aria-pressed="${(t ? t.id : null) === id}">${esc(nm)}</a>`).join('');
+  const chip = (k, txt, n) => `<button class="chip" data-lf="${k}" aria-pressed="${libF === k}">${txt} <span class="small">${n}</span></button>`;
+  const item = s => `<div class="libcard">${A.card(s)}<span class="libb">${s.up.priv ? '<em class="vtag priv libpriv">Private</em>' : '<em class="vtag libpriv">Public</em>'}<a class="btn sm" href="#design-up-${esc(s.up.sid)}">Edit</a><button class="btn ghost sm" data-lv="${esc(s.up.sid)}">${s.up.priv ? 'Make public' : 'Make private'}</button></span></div>`;
+  let body;
+  if (!all.length) body = `<div class="empty"><p>No sessions yet. Design one and it lands here.</p><p><a class="btn pri" href="#design-new">Design a session</a></p></div>`;
+  else if (!t) body = `<div class="tiles">${G.topics.map(x => {
+      const ss = list.filter(s => s.topic === x.id), cnt = L.map(([k, lv]) => `<span style="--lc:var(--${k.toLowerCase()})"><i></i>${esc(lv.name)} <b>${ss.filter(s => s.level === k).length}</b></span>`).join('');
+      return `<a class="tile" href="#library-${x.id}" style="--tc:${x.color}"><div class="tt"><h2>${esc(x.name)}</h2><span class="tn">${ss.length} session${ss.length === 1 ? '' : 's'}</span></div><p>${esc(x.subs)}</p><div class="tcount">${cnt}</div></a>`;
+    }).join('')}</div>`;
+  else {
+    const P = list.filter(s => s.topic === t.id);
+    body = `<div class="tphead" style="--tc:${t.color}"><h2>${esc(t.name)}</h2><p>${esc(t.subs)}</p></div>` + (P.length ? L.map(([k, lv]) => {
+      const ss = P.filter(s => s.level === k);
+      return `<section class="lvsec" style="--lc:var(--${k.toLowerCase()})"><h3>${esc(lv.name)} <span>${ss.length}</span></h3>${ss.length ? `<div class="slist">${ss.map(item).join('')}</div>` : '<div class="empty">None yet.</div>'}</section>`;
+    }).join('') : `<div class="empty"><p>${libF === 'all' ? 'No ' + esc(t.name) + ' sessions in your library yet.' : 'Nothing here with this filter.'}</p><p><a class="btn pri" href="#design-new">Design a session</a></p></div>`);
+  }
+  v.innerHTML = `<section class="hero${t ? ' compact' : ''}"><div class="wrap"><h1>My library</h1>
+     <p>Every session you've made. Public sessions are live in the program for every coach. Private ones stay here, and only you can see them.</p>
+     <div class="filters tfil">${tchips}</div>
+     <div class="filters">${t ? '<a href="#library" class="backbtn" aria-label="Back to all topics">←</a>' : ''}${chip('all', 'All', all.length)}${chip('pub', 'Public', pub.length)}${chip('priv', 'Private', G.mine.length)}
+     <a class="chip libnew" href="#design-new">+ Design a session</a><a class="chip" href="#design">My drafts</a></div></div></section>
+   <div class="wrap lib" id="mx">${body}<p class="status" id="libst" role="status"></p></div>`;
+  v.querySelectorAll('[data-lf]').forEach(b => b.onclick = () => { libF = b.dataset.lf; libView(tid); });
   v.querySelectorAll('[data-lv]').forEach(b => b.onclick = async () => {
     const s = findUp(b.dataset.lv); if (!s) return;
     b.disabled = true; b.textContent = 'Moving…';
