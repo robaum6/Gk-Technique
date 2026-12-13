@@ -62,6 +62,15 @@ ${note ? `\nAbout the goalkeeper: <<<${note}>>>` : ''}`;
 const MATCH_PROMPT = (note, n) => `You are an experienced goalkeeper coach reviewing match footage of ONE goalkeeper.${n > 1 ? ` There are ${n} videos, in order (for example first half then second half); give each moment the number of the video it is in.` : ''}
 STEP 1, find the right goalkeeper. Use the kit described below, which goal they defend, and the other goalkeeper's kit. Teams swap ends at half-time, so the keeper you review defends the other goal after the break. Ignore the other team's goalkeeper completely. In "keeper", say in a few words how you recognised them.
 STEP 2, log EVERY action by THAT goalkeeper, in time order, including routine ones: shots saved, caught or parried, goals conceded, crosses (claimed, punched or missed), 1v1s and through balls, back-passes received, distribution (throws, passes, goal kicks, kicks from hand), and clear positioning, starting-position or communication moments. A typical half has 15 to 40 goalkeeper actions; if you have far fewer, watch again for back-passes, collected balls and distribution you missed.
+TYPES, decided by what happens to the ball, watched carefully at the moment of contact:
+- "catch": the keeper ends up HOLDING a shot or loose ball (including smothering it on the ground).
+- "parry": the keeper pushes or deflects a shot away and does not hold it (including spills and fumbles).
+- "save": any other stop of a shot without holding it: a block with the body or legs, a tip over the bar or round the post.
+- "goal": the shot goes in.
+- "cross": any ball crossed or delivered into the box from wide or from a set piece (corners, wide free kicks), whatever the keeper does with it. Record how they dealt with it in "cx". A low cross the keeper gathers is a cross, not a catch.
+- "1v1": an attacker running at the keeper with the ball, or a through ball the keeper races out for.
+- "distribution": the keeper releasing the ball to a teammate or clearing it (throw, pass, goal kick, kick from hand).
+Do not guess a type from the commentary or the replay alone; judge what the keeper does in the live action.
 TIMESTAMPS: give the moment the keeper acts on the ball (the save, catch, punch, throw or kick; for a goal, the moment the shot is struck), as M:SS in that video (H:MM:SS past an hour). Not when the attack starts. Be exact to the second.
 For each, give the type, a result rating, one short coaching note in plain words (what happened and what was good or should change), and "sure": false if you can't clearly see it is this goalkeeper.
 Then sum up the goalkeeper's performance: 2-4 strengths, 2-4 things to work on, and which training topics fit best.
@@ -87,8 +96,10 @@ For each clip, watch closely and decide:
 - "ours": "yes" if the logged action is really by the goalkeeper described below, "no" if it is the other team's goalkeeper or no goalkeeper action happens, "unsure" if you can't tell.
 - "t": the exact second the keeper acts on the ball (save, catch, punch, throw or kick; for a goal, when the shot is struck), as its position in the FULL video (M:SS, or H:MM:SS past an hour). It must be inside that clip's time range.
 - "type", "result" and a short corrected coaching "note" in plain words.
+- "held": true if, at the end of the action, the keeper is HOLDING the ball (a catch or a claimed cross), false if the ball ends up anywhere else (pushed away, punched, deflected, dropped, in the net). Watch the hands closely; this decides catch vs parry.
+- "what": in a few plain words, exactly what the keeper does with the ball (e.g. "catches it at chest height", "palms it wide", "spills it in front of him").
 - If you can see them clearly, also give: for a shot "diff" (easy|medium|hard) and "to" (low-left … high-right as the shooter sees the goal); for a cross "cx" (claimed|punched|missed|stayed); for distribution "done" (true if it reached a teammate); for a 1v1 "won" (true|false).
-Reply with JSON only: {"checks": [{"i": 1, "ours": "yes|no|unsure", "t": "12:34", "type": "save|catch|parry|goal|cross|1v1|distribution|positioning|communication", "result": "good|ok|poor", "note": "...", "diff": "medium", "to": "low-left"}]}
+Reply with JSON only: {"checks": [{"i": 1, "ours": "yes|no|unsure", "t": "12:34", "type": "save|catch|parry|goal|cross|1v1|distribution|positioning|communication", "result": "good|ok|poor", "held": true, "what": "...", "note": "...", "diff": "medium", "to": "low-left"}]}
 ${note ? `\nAbout the goalkeeper: <<<${note}>>>` : ''}`;
 
 // Copy one of the coach's own uploaded videos from Firebase Storage to Google, in pieces, without it passing through the browser again.
@@ -182,7 +193,7 @@ export default async (request) => {
   const mmss = n => { n = Math.max(0, Math.round(n)); const h = Math.floor(n / 3600), m = Math.floor(n % 3600 / 60), x = n % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
   const ytPart = () => ({file_data: {file_uri: 'https://www.youtube.com/watch?v=' + id}});
   const filePart = f => ({file_data: {mime_type: String(f.mime || 'video/mp4'), file_uri: f.uri}});
-  const clip = (base, x) => Object.assign({}, base, {video_metadata: {start_offset: x.s + 's', end_offset: x.e + 's', fps: 4}});
+  const clip = (base, x) => Object.assign({}, base, {video_metadata: {start_offset: x.s + 's', end_offset: x.e + 's', fps: 3}});
   // What Gemini watches, once any stored videos have been copied across.
   const buildParts = () => {
     const base = id ? [ytPart()] : files.map(filePart);
@@ -197,7 +208,7 @@ export default async (request) => {
   const segNote = !seg ? '' : mode === 'session' ? `\nIMPORTANT: you are only watching ONE drill, "${String(body.drill || '').slice(0, 80)}", from ${mmss(seg.start)} to ${mmss(seg.end)}${where}. Describe only this drill (with all its progressions) in full detail; give timestamps as positions in the full video.`
     : `\nIMPORTANT: you are only watching the part${where} from ${mmss(seg.start)} to ${mmss(seg.end)}. Give every timestamp as its position in the FULL video (between ${mmss(seg.start)} and ${mmss(seg.end)})${isMatch ? ', and base the summary, strengths and things to work on only on this part' : ''}.`;
   const promptText = () => isVerify ? VERIFY_PROMPT(note.trim(), wins) : isMatch ? MATCH_PROMPT(note.trim(), 1) + segNote : mode === 'keeper' ? KEEPER_PROMPT(note.trim()) + segNote : mode === 'drills' ? DRILLS_PROMPT(note.trim()) + (many ? `\nThere are ${Math.max(files.length, stored.length)} videos, in order; add "v": the number of the video each drill is in, with its times in that video.` : '') : PROMPT(note.trim()) + segNote;
-  const genConfig = isVerify ? {temperature: 0.1, maxOutputTokens: 5000, responseMimeType: 'application/json'}
+  const genConfig = isVerify ? {temperature: 0.1, maxOutputTokens: 6000, responseMimeType: 'application/json', mediaResolution: 'MEDIA_RESOLUTION_HIGH'}
     : isMatch ? {temperature: 0.2, maxOutputTokens: 14000, responseMimeType: 'application/json', mediaResolution: 'MEDIA_RESOLUTION_LOW'}
     : mode === 'keeper' ? {temperature: 0.1, maxOutputTokens: 1500, responseMimeType: 'application/json'}
     : mode === 'drills' ? {temperature: 0.1, maxOutputTokens: 3000, responseMimeType: 'application/json', mediaResolution: 'MEDIA_RESOLUTION_LOW'}
@@ -257,6 +268,7 @@ export default async (request) => {
           console.log('[video] ' + models[k] + ' -> ' + r.status + ' ' + m.slice(0, 300));
           // Some models refuse a custom frame rate: ask the same model again without it.
           if (r.status === 400 && meta && /fps|video_metadata|videoMetadata/i.test(m)) { meta = false; k--; continue; }
+          if (r.status === 400 && genConfig && genConfig.mediaResolution && /media_?resolution/i.test(m)) { delete genConfig.mediaResolution; k--; continue; }   // a model that won't take that resolution: ask again without it
           if (r.status === 400 && isVerify && wins.length > 1 && /video|file_data|part/i.test(m) && !/token/i.test(m)) return fail('ONE_AT_A_TIME ' + m);
           if (r.status === 400 && /private|unlisted|not available|could not|unsupported/i.test(m)) return fail('The AI could not open that video. It only works with public YouTube videos.');
           if (r.status === 401 || r.status === 403) return fail('The Gemini key on Netlify was refused: ' + m);
