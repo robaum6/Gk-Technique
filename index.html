@@ -453,6 +453,13 @@ body.keeper a[href^="#design"],body.keeper a[href^="#edit-"],body.keeper .hband2
 .mrchk{font-style:normal;font-size:12px;font-weight:700;background:#ffb703;color:#0e2240;border-radius:6px;padding:1px 6px;margin-left:6px}
 .libcard{position:relative;display:flex;flex-direction:column}.libcard>.card{flex:1}.libcard .libpriv{align-self:center;font-style:normal;flex:none;margin-right:2px}.libcard .libb{display:flex;gap:8px;margin-top:8px}.libcard .libb .btn{flex:1;justify-content:center}
 .hero .filters .libnew{background:#ffb703;color:#0e2240;border-color:transparent;font-weight:700}
+.mrstatsfull .mrgrid4{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:18px 22px}.mrstatsfull h3{margin:0 0 8px;font-size:15px}
+.mrstatsfull .mrstats{grid-template-columns:repeat(auto-fit,minmax(110px,1fr))}.mrstat em{display:block;font-style:normal;font-size:12px;color:var(--mute);margin-top:2px}
+.mrrows{list-style:none;padding:0;margin:8px 0 0}.mrrows li{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px solid var(--line);font-size:14px}.mrrows li:last-child{border:0}.mrrows b{font-weight:600;text-align:right}
+.mrmap{grid-column:1/-1}.mrmap .mrrows{max-width:420px}.mrmap svg{display:block;width:100%;max-width:420px;margin:8px 0}
+.mrgoal .gf{fill:none;stroke:var(--ink);stroke-width:4}.mrgoal .gz{fill:#2e7dd7}.mrgoal .gt{font:700 12px system-ui;fill:var(--ink);text-anchor:middle}.mrgoal .gl{stroke:var(--mute);stroke-width:2}
+.mrbox .pf{fill:#2f8a4e22;stroke:none}.mrbox .pz{fill:#2e7dd7}.mrbox .pl{fill:none;stroke:var(--mute);stroke-width:1.5}.mrbox .pg{fill:var(--ink)}.mrbox .pt{font:700 11px system-ui;fill:var(--ink);text-anchor:middle}
+.mrmoments select[data-det]{width:auto!important;min-height:34px;padding:4px 8px}
 </style>
 <footer>Goalkeeper session plans by topic and level. Adjust distances and service to suit your group.</footer>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>

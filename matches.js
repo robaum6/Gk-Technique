@@ -126,7 +126,7 @@
     });
   }
   const parse = text => JSON.parse(text.replace(/^```(json)?/m, '').replace(/```\s*$/m, '').trim());
-  const cleanMoments = arr => (Array.isArray(arr) ? arr : []).slice(0, 300).map(m => ({v: Math.max(1, Math.min(4, parseInt(m.v, 10) || 1)), t: String(m.t || '0:00').slice(0, 8), type: TYPES[m.type] ? m.type : 'positioning', result: RES[m.result] ? m.result : 'ok', note: String(m.note || '').slice(0, 400), chk: m.sure === false}));
+  const cleanMoments = arr => (Array.isArray(arr) ? arr : []).slice(0, 300).map(m => Object.assign({v: Math.max(1, Math.min(4, parseInt(m.v, 10) || 1)), t: String(m.t || '0:00').slice(0, 8), type: TYPES[m.type] ? m.type : 'positioning', result: RES[m.result] ? m.result : 'ok', note: String(m.note || '').slice(0, 400), chk: m.sure === false}, statFields(m)));
   const byCount = (lists, n) => { const c = new Map(); lists.flat().forEach(x => { const k = String(x).trim(); if (k) c.set(k, (c.get(k) || 0) + 1); }); return [...c.entries()].sort((a, b) => b[1] - a[1]).slice(0, n).map(e => e[0]); };
 
   const running = {};
@@ -223,6 +223,7 @@
             if (TYPES[c.type]) m.type = c.type;
             if (RES[c.result]) m.result = c.result;
             if (c.note) m.note = String(c.note).slice(0, 400);
+            const sf = statFields(c); ['diff', 'to', 'cx', 'done', 'won'].forEach(k => { if (k in sf) m[k] = sf[k]; });
           });
         };
         for (let bi = 0; bi < batches.length; bi++) {
@@ -261,6 +262,88 @@
       <div class="rowf">${bits.length ? '<button class="btn pri" id="mrkok">Yes, analyse the match</button><button class="btn ghost" id="mrkno">No, it\'s the other keeper</button><button class="btn ghost" id="mrkdesc">Describe them myself</button>' : '<button class="btn pri" id="mrkok">Analyse the match</button>'}</div></section>`;
   }
 
+  /* ---------- Stats: worked out from the logged moments ---------- */
+  const SHOT_T = ['save', 'catch', 'parry', 'goal'];
+  const ZONES = ['high-left', 'high-mid', 'high-right', 'mid-left', 'mid-mid', 'mid-right', 'low-left', 'low-mid', 'low-right'];
+  const FROM = {'6yd': 'Inside the 6-yard box', box: 'Inside the box, central', wide: 'Inside the box, tight angle', outside: 'Outside the box'};
+  const XG = {easy: 0.1, medium: 0.35, hard: 0.7};   // chance a shot on target goes in, by how hard it was to stop
+  const DK = {throw: 'Throws', pass: 'Passes', goalkick: 'Goal kicks', volley: 'Kicks from hand'};
+  const isShot = m => SHOT_T.includes(m.type) || (m.type === '1v1' && (m.diff || m.to));
+  // Keep only known values for the stat details the AI adds to a moment.
+  const statFields = m => {
+    const o = {};
+    if (XG[m.diff]) o.diff = m.diff;
+    if (FROM[m.from]) o.from = m.from;
+    if (ZONES.includes(m.to)) o.to = m.to;
+    if (m.reb === 'safe' || m.reb === 'danger') o.reb = m.reb;
+    if (['claimed', 'punched', 'missed', 'stayed'].includes(m.cx)) o.cx = m.cx;
+    if (DK[m.dk]) o.dk = m.dk;
+    if (typeof m.long === 'boolean') o.long = m.long;
+    if (typeof m.done === 'boolean') o.done = m.done;
+    if (typeof m.won === 'boolean') o.won = m.won;
+    if (m.out === true) o.out = true;
+    return o;
+  };
+  function stats(ms) {
+    const shots = ms.filter(isShot), goals = shots.filter(m => m.type === 'goal').length;
+    const expected = shots.reduce((a, m) => a + (XG[m.diff] || XG.medium), 0);
+    const parries = ms.filter(m => m.type === 'parry');
+    const crosses = ms.filter(m => m.type === 'cross'), came = crosses.filter(m => ['claimed', 'punched', 'missed'].includes(m.cx));
+    const dist = ms.filter(m => m.type === 'distribution'), done = m => typeof m.done === 'boolean' ? m.done : m.result !== 'poor';
+    const ones = ms.filter(m => m.type === '1v1'), won = m => typeof m.won === 'boolean' ? m.won : m.result === 'good';
+    return {
+      shots: shots.length, goals, saves: shots.length - goals, expected, prevented: expected - goals, rated: shots.filter(m => m.diff).length,
+      byDiff: Object.keys(XG).map(d => [d, shots.filter(m => (m.diff || 'medium') === d).length, shots.filter(m => (m.diff || 'medium') === d && m.type === 'goal').length]),
+      catches: ms.filter(m => m.type === 'catch').length, parries: parries.length, danger: parries.filter(m => m.reb === 'danger').length,
+      crosses: crosses.length, came: came.length, claimed: came.filter(m => m.cx === 'claimed').length, punched: came.filter(m => m.cx === 'punched').length, missed: came.filter(m => m.cx === 'missed').length, stayed: crosses.filter(m => m.cx === 'stayed').length,
+      dist: dist.length, distDone: dist.filter(done).length, byKind: Object.keys(DK).map(k => [k, dist.filter(m => m.dk === k).length, dist.filter(m => m.dk === k && done(m)).length]),
+      long: [dist.filter(m => m.long).length, dist.filter(m => m.long && done(m)).length], short: [dist.filter(m => m.long === false).length, dist.filter(m => m.long === false && done(m)).length],
+      ones: ones.length, onesWon: ones.filter(won).length, out: ms.filter(m => m.out).length,
+      to: ZONES.map(z => [z, shots.filter(m => m.to === z).length, shots.filter(m => m.to === z && m.type === 'goal').length]),
+      from: Object.keys(FROM).map(f => [f, shots.filter(m => m.from === f).length, shots.filter(m => m.from === f && m.type === 'goal').length]),
+      detailed: ms.some(m => m.diff || m.to || m.cx || m.dk || typeof m.done === 'boolean')
+    };
+  }
+  const pc = (a, b) => b ? Math.round(a / b * 100) + '%' : '–';
+  const sign = n => (n > 0.05 ? '+' : n < -0.05 ? '−' : '') + Math.abs(n).toFixed(1);
+  function statsHTML(ms) {
+    const s = stats(ms);
+    const tile = (big, lab, sub) => `<div class="mrstat"><b>${big}</b><span>${lab}</span>${sub ? `<em>${sub}</em>` : ''}</div>`;
+    const row = (lab, a, b) => `<li><span>${lab}</span><b>${b ? `${a}/${b} · ${pc(a, b)}` : '–'}</b></li>`;
+    // Shot map: the goal as the shooter sees it, 3 x 3, and where shots were struck from.
+    const maxTo = Math.max(1, ...s.to.map(z => z[1])), maxFrom = Math.max(1, ...s.from.map(z => z[1]));
+    const goal = `<svg class="mrgoal" viewBox="0 0 240 92" role="img" aria-label="Where shots went in the goal"><rect x="6" y="6" width="228" height="80" class="gf"/>
+      ${s.to.map(([z, n, g], i) => { const c = i % 3, r = Math.floor(i / 3), x = 8 + c * 75.3, y = 8 + r * 25.3; return `<g><rect x="${x}" y="${y}" width="73.3" height="23.3" class="gz" style="opacity:${n ? 0.18 + 0.6 * n / maxTo : 0.05}"/>${n ? `<text x="${x + 36.6}" y="${y + 16}" class="gt">${n - g ? (n - g) + '✓' : ''}${g ? ' ' + g + '✗' : ''}</text>` : ''}</g>`; }).join('')}
+      <line x1="2" y1="88" x2="238" y2="88" class="gl"/></svg>`;
+    const box = `<svg class="mrbox" viewBox="0 0 240 150" role="img" aria-label="Where shots were struck from"><rect x="2" y="2" width="236" height="146" class="pf"/>
+      ${(() => { const zs = {outside: [2, 104, 236, 44], wide: [2, 2, 236, 102], box: [44, 40, 152, 64], '6yd': [76, 2, 88, 38]}; const n = Object.fromEntries(s.from.map(f => [f[0], f])); return ['outside', 'wide', 'box', '6yd'].map(k => { const [x, y, w, h] = zs[k], [, c, g] = n[k]; const at = {outside: [120, 131], wide: [23, 60], box: [120, 77], '6yd': [120, 26]}[k]; return `<rect x="${x}" y="${y}" width="${w}" height="${h}" class="pz" style="opacity:${c ? 0.15 + 0.6 * c / maxFrom : 0.04}"/>${c ? `<text x="${at[0]}" y="${at[1]}" class="pt">${c}${g ? ' (' + g + '✗)' : ''}</text>` : ''}`; }).join(''); })()}
+      <rect x="2" y="2" width="236" height="102" class="pl"/><rect x="76" y="2" width="88" height="38" class="pl"/><rect x="100" y="0" width="40" height="3" class="pg"/></svg>`;
+    return `<section class="upcard mrstatsfull"><h2>Stats</h2>
+      ${s.detailed ? '' : '<p class="small">This review was made before detailed stats. Tap "Analyse again" at the bottom for shot difficulty, the shot map, cross outcomes and distribution types.</p>'}
+      <div class="mrgrid4">
+        <div><h3>Shot stopping</h3><div class="mrstats">${tile(pc(s.saves, s.shots), 'Save %', `${s.saves} of ${s.shots} on target`)}${tile(s.catches + ' / ' + s.parries, 'Catches / parries', s.parries ? `${s.danger} parr${s.danger === 1 ? 'y' : 'ies'} into danger` : '')}</div></div>
+        <div><h3>Goals prevented</h3><div class="mrstats">${tile(s.shots ? sign(s.prevented) : '–', 'Goals prevented', s.shots ? `Expected ${s.expected.toFixed(1)} · conceded ${s.goals}` : '')}</div>
+          <ul class="mrrows">${s.byDiff.map(([d, n, g]) => `<li><span>${d[0].toUpperCase() + d.slice(1)} shots</span><b>${n ? `${n - g} saved of ${n}` : '–'}</b></li>`).join('')}</ul></div>
+        <div><h3>Crosses</h3><div class="mrstats">${tile(pc(s.claimed, s.came), 'Claim %', s.came ? `came for ${s.came} of ${s.crosses}` : s.crosses ? `${s.crosses} crosses` : '')}</div>
+          <ul class="mrrows"><li><span>Claimed</span><b>${s.claimed}</b></li><li><span>Punched</span><b>${s.punched}</b></li><li><span>Missed</span><b>${s.missed}</b></li><li><span>Stayed on the line</span><b>${s.stayed}</b></li></ul></div>
+        <div><h3>Distribution</h3><div class="mrstats">${tile(pc(s.distDone, s.dist), 'Completed', `${s.distDone} of ${s.dist}`)}</div>
+          <ul class="mrrows">${s.byKind.map(([k, n, d]) => row(DK[k], d, n)).join('')}${row('Long', s.long[1], s.long[0])}${row('Short', s.short[1], s.short[0])}</ul></div>
+        <div><h3>1v1s and sweeping</h3><div class="mrstats">${tile(pc(s.onesWon, s.ones), '1v1s won', `${s.onesWon} of ${s.ones}`)}${tile(s.out, 'Actions outside the box', '')}</div></div>
+        <div class="mrmap"><h3>Shot map</h3><p class="small">Where shots went, as the shooter sees the goal (✓ saved, ✗ goal), and where they were struck from.</p>${goal}${box}
+          <ul class="mrrows">${s.from.map(([f, n, g]) => `<li><span>${FROM[f]}</span><b>${n ? n + ' shot' + (n === 1 ? '' : 's') + (g ? ' · ' + g + ' goal' + (g === 1 ? '' : 's') : '') : '–'}</b></li>`).join('')}</ul></div>
+      </div></section>`;
+  }
+
+  // One extra choice per moment that feeds the stats: shot difficulty, cross outcome, pass completed or 1v1 won.
+  function detailSel(x, k) {
+    const opt = (pairs, val) => pairs.map(([v, l]) => `<option value="${v}" ${String(val) === v ? 'selected' : ''}>${l}</option>`).join('');
+    if (isShot(x)) return `<select data-det="${k}" data-key="diff" aria-label="How hard the shot was">${opt([['easy', 'Easy shot'], ['medium', 'Medium shot'], ['hard', 'Hard shot']], x.diff || 'medium')}</select>`;
+    if (x.type === 'cross') return `<select data-det="${k}" data-key="cx" aria-label="Cross outcome">${opt([['', 'Outcome?'], ['claimed', 'Claimed'], ['punched', 'Punched'], ['missed', 'Missed'], ['stayed', 'Stayed on line']], x.cx || '')}</select>`;
+    if (x.type === 'distribution') return `<select data-det="${k}" data-key="done" aria-label="Did it reach a teammate">${opt([['true', 'Completed'], ['false', 'Lost']], typeof x.done === 'boolean' ? x.done : x.result !== 'poor')}</select>`;
+    if (x.type === '1v1') return `<select data-det="${k}" data-key="won" aria-label="1v1 outcome">${opt([['true', 'Won'], ['false', 'Lost']], typeof x.won === 'boolean' ? x.won : x.result === 'good')}</select>`;
+    return '';
+  }
+
   /* ---------- one review ---------- */
   function review(id) {
     const m = list.find(x => x.id === id);
@@ -286,14 +369,15 @@
       ${cur.status === 'error' ? `<section class="upcard"><h2>That didn't work</h2><p class="bad">${esc(cur.error || 'Something went wrong.')}</p><p><button class="btn pri" id="mrretry">Try again</button></p></section>` : ''}
       <div class="mrtop">${player}
       ${cur.status === 'done' ? `<section class="upcard mrsum"><h2>Summary</h2><p>${esc(cur.summary)}</p>
-        <div class="mrstats">${stat(stops, 'Saves')}${stat(goals, 'Goals conceded')}${stat(pct(crosses.filter(x => x.result !== 'poor').length, crosses.length), 'Crosses dealt with')}${stat(pct(dist.filter(x => x.result !== 'poor').length, dist.length), 'Distribution OK')}</div>
+        <div class="mrstats">${(() => { const k = stats(ms); return stat(pc(k.saves, k.shots), 'Save %') + stat(k.shots ? sign(k.prevented) : '–', 'Goals prevented') + stat(pc(k.claimed, k.came), 'Cross claim %') + stat(pc(k.distDone, k.dist), 'Distribution'); })()}</div>
         ${(cur.strengths || []).length ? `<h3>Strengths</h3><ul>${cur.strengths.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
         ${(cur.workOn || []).length ? `<h3>Work on</h3><ul>${cur.workOn.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</section>` : ''}</div>
+      ${cur.status === 'done' ? statsHTML(ms) : ''}
       ${cur.status === 'done' ? `<section class="upcard"><h2>Moments <span class="small">${ms.length}</span></h2>
         ${cur.checked ? `<p class="small">Each moment was re-watched closely to confirm it's your keeper and the exact time${cur.checked.dropped ? `; ${cur.checked.dropped} belonging to the other keeper ${cur.checked.dropped === 1 ? 'was' : 'were'} removed` : ''}${cur.checked.batches < cur.checked.of ? ` (${cur.checked.of - cur.checked.batches} group${cur.checked.of - cur.checked.batches === 1 ? '' : 's'} couldn't be checked)` : ''}. Moments marked <em class="mrchk">Check</em> need a look.</p>` : ''}${cur.keeperSeen ? `<p class="small">AI followed: ${esc(cur.keeperSeen)}</p>` : ''}
         <div class="filters mrf">${FILTERS.map(([k, l]) => `<button class="chip" data-mf="${k}" aria-pressed="${filt === k}">${l} <span class="small">${cnt(x => inFilter(x, k))}</span></button>`).join('')}</div>
         <ul class="mrmoments">${ms.map((x, k) => inFilter(x, filt) ? `<li class="r-${x.result}"><button class="mrtime" data-go="${k}" aria-label="Play from ${esc(x.t)}">▶ ${esc(x.t)}${vids.length > 1 ? ' · V' + x.v : ''}</button>
-          <span class="mrbody"><span class="mrhead"><b>${esc(TYPES[x.type])}</b>${x.chk ? '<em class="mrchk" title="The AI wasn\'t sure this is your keeper">Check</em>' : ''}<select data-res="${k}" aria-label="Rating">${Object.entries(RES).map(([v, l]) => `<option value="${v}" ${x.result === v ? 'selected' : ''}>${l}</option>`).join('')}</select></span>
+          <span class="mrbody"><span class="mrhead"><b>${esc(TYPES[x.type])}</b>${x.chk ? '<em class="mrchk" title="The AI wasn\'t sure this is your keeper">Check</em>' : ''}<select data-res="${k}" aria-label="Rating">${Object.entries(RES).map(([v, l]) => `<option value="${v}" ${x.result === v ? 'selected' : ''}>${l}</option>`).join('')}</select>${detailSel(x, k)}</span>
           <textarea data-note="${k}" rows="2" aria-label="Note">${esc(x.note)}</textarea></span><button class="ib" data-del="${k}" aria-label="Delete moment">×</button></li>` : '').join('')}</ul>
         <details class="mradd"><summary>+ Add a moment the AI missed</summary><div class="rowf">
           <input id="mat" placeholder="Time, e.g. 23:15" style="max-width:130px">${vids.length > 1 ? `<select id="mav">${vids.map((v, k) => `<option value="${k + 1}">Video ${k + 1}</option>`).join('')}</select>` : ''}
@@ -316,6 +400,11 @@
     };
     document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => go(cur.moments[+b.dataset.go]));
     document.querySelectorAll('[data-res]').forEach(s => s.onchange = () => { cur.moments[+s.dataset.res].result = s.value; s.closest('li').className = 'r-' + s.value; delete cur.moments[+s.dataset.res].chk; const tag = s.closest('li').querySelector('.mrchk'); if (tag) tag.remove(); save(); });
+    document.querySelectorAll('[data-det]').forEach(sel => sel.onchange = () => {
+      const m = cur.moments[+sel.dataset.det], key = sel.dataset.key, v = sel.value;
+      if (key === 'done' || key === 'won') m[key] = v === 'true'; else if (v) m[key] = v; else delete m[key];
+      save(); const y = scrollY; review(id); scrollTo(0, y);   // redraw so the stats update
+    });
     document.querySelectorAll('[data-note]').forEach(t => t.oninput = () => { cur.moments[+t.dataset.note].note = t.value.slice(0, 400); save(); });
     document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { cur.moments.splice(+b.dataset.del, 1); save(); review(id); });
     document.querySelectorAll('[data-mf]').forEach(b => b.onclick = () => { filt = b.dataset.mf; review(id); });
@@ -324,7 +413,7 @@
       let t = $('#mat').value.trim(); const v = $('#mrv');
       if (!t && v) t = mmss(v.currentTime);
       if (!/^\d{1,2}(:\d{2}){1,2}$/.test(t)) { $('#mat').focus(); return; }
-      cur.moments.push({v: +(($('#mav') || {}).value || (v ? +(v.dataset.k || 0) + 1 : 1)), t, type: $('#matype').value, result: $('#mares').value, note: $('#manote').value.trim().slice(0, 400)});
+      cur.moments.push(Object.assign({v: +(($('#mav') || {}).value || (v ? +(v.dataset.k || 0) + 1 : 1)), t, type: $('#matype').value, result: $('#mares').value, note: $('#manote').value.trim().slice(0, 400)}, SHOT_T.includes($('#matype').value) ? {diff: 'medium'} : {}));
       cur.moments.sort((a, b) => a.v - b.v || secs(a.t) - secs(b.t)); save(); review(id);
     };
     // Keeper check: confirm, pick the other keeper, or describe them.
