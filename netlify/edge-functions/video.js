@@ -28,25 +28,40 @@ POSITIONS: give every position as (x, y) in yards on this grid, imagining the dr
 - y = distance out from the goal line (y=0 is the goal line, the penalty spot is y=12, the edge of the 18-yard box is y=18).
 - x = distance sideways from the centre of the goal, as seen by a player on the field looking at the goal: negative = to their left, positive = to their right. Full-goal posts are at x=-4 and x=4; the 6-yard box runs x=-10 to 10; the 18-yard box x=-22 to 22.
 - If a mini goal or poles are used instead of the full goal, still put that goal at about (0, 0) unless it is clearly somewhere else.
-Use the pitch markings, goal width and players' heights to estimate. Watch the whole drill before deciding, because the camera may move.
+HOW TO GET POSITIONS RIGHT, for each drill:
+1. First write a "Camera:" line saying where the camera is (behind the goal, side-on, from the field facing the goal, high/drone) and which pitch markings you can see. If the camera is behind the goal, the goalkeeper's left (as they face the field) is a field player's RIGHT, so convert to the grid above.
+2. Anchor people to markings before giving numbers, e.g. "S1 stands on the corner of the 6-yard box on the field player's left" → (-10, 6). Use the goal width (8 yards), box lines and players' heights (about 2 yards) to judge distances.
+3. Watch the whole drill before deciding, because the camera may move.
 
-For each separate drill or activity in the video, in the order they appear:
-- Name: a short descriptive name, and the timestamp where it starts.
-- Setup: the goal type (full goal, mini goal, poles, cones) and a "Positions:" line listing EVERY person and object with grid coordinates, e.g. "Positions: GK (0, 1); S1 (-8, 12); S2 (8, 12); mannequin (0, 7); cone (-3, 4)". Only include servers or attackers who actually play the ball in this drill. Name servers S1, S2, S3 and attacking players A1, A2 in the order they first play the ball.
-- Sequence: numbered steps in order. Each step is ONE ball action and what the goalkeeper does in response, e.g. "S1 drives a low shot at the bottom left corner from (-8, 12); GK sets and makes a low diving save". Say where each ball goes from and to.
-- Only describe what actually happens in the video. If you are not sure about something (who serves, how many reps), say "unclear" rather than guessing.
-- Reps and rotation, and how it gets harder if the video shows progressions.
+For each separate drill or activity, in the order they appear:
+- Name: a short descriptive name, and the timestamps where it starts and ends.
+- Camera: as above.
+- Setup: the goal type (full goal, mini goal, poles, cones) and a "Positions:" line listing EVERY person and object with grid coordinates, e.g. "Positions: GK (0, 1); S1 (-8, 12); S2 (8, 12); mannequin (0, 7); cone (-3, 4)". Count the cones, poles, mannequins, mini goals and balls and list each one. Only include servers or attackers who actually play the ball in this drill. Name servers S1, S2, S3 and attacking players A1, A2 in the order they first play the ball.
+- Sequence: numbered steps in order. Each step is ONE ball action or ONE movement, and what the goalkeeper does in response, e.g. "S1 drives a low shot from (-8, 12) at the bottom corner by the post at (4, 0); GK sets and makes a low diving save". Say where each ball and each run goes FROM and TO, with coordinates.
+- Reps and rotation, and every progression or variation the video shows (list each one, even small changes such as a new starting position or a second ball).
 - Coaching points: anything the coach in the video says, plus technique you can clearly see (hand shape, body position, footwork pattern).
 - Scoring, if it is a game.
 
-Be specific about distances and positions, and say "about" where you are estimating. Do not invent drills that are not in the video. Skip intros, talking to camera and adverts.
+Be specific, and say "about" where you are estimating. Only describe what actually happens; if you are not sure, write "unclear" rather than guessing. Do not invent drills. Skip intros, talking to camera and adverts. Do not stop early: describe every drill and progression until the end of the video.
 If the video does not show goalkeeper training at all, reply with only: NOT_GK
 ${note ? `\nThe coach adds: <<<${note}>>>` : ''}`;
+
+// Session videos are first listed drill by drill, so each drill can then be watched on its own.
+const DRILLS_PROMPT = note => `You are an experienced goalkeeper coach. List every separate goalkeeper drill, activity, progression block or game in this video, in order, with the time it starts and ends. A new drill starts when the setup, the servers' positions or the task clearly changes. Skip intros, talking to camera and adverts.
+Reply with JSON only: {"gk": true, "drills": [{"name": "short name", "start": "M:SS", "end": "M:SS"}]}
+If the video does not show goalkeeper training at all, reply {"gk": false, "drills": []}.
+${note ? `\nThe coach adds: <<<${note}>>>` : ''}`;
+
+// Before a match is analysed, the AI says which goalkeeper it would follow, and the coach confirms.
+const KEEPER_PROMPT = note => `You are an experienced goalkeeper coach about to review match footage of ONE goalkeeper. Use the description below to find that goalkeeper in this part of the video.
+Reply with JSON only: {"ours": {"kit": "shirt, shorts and socks colours", "number": "shirt number or empty", "goal": "which goal they defend as seen on screen: left, right, top, bottom or unclear", "seenAt": "M:SS when they are clearly visible", "how": "in a few words, how you know it is them"}, "other": {"kit": "the other team's goalkeeper's kit, or empty if not seen"}, "sure": true}
+Set "sure" to false if you can't tell which goalkeeper is meant.
+${note ? `\nAbout the goalkeeper: <<<${note}>>>` : ''}`;
 
 // Match review: the AI logs every goalkeeper action with a timestamp and rates it, as JSON.
 const MATCH_PROMPT = (note, n) => `You are an experienced goalkeeper coach reviewing match footage of ONE goalkeeper.${n > 1 ? ` There are ${n} videos, in order (for example first half then second half); give each moment the number of the video it is in.` : ''}
 STEP 1, find the right goalkeeper. Use the kit described below, which goal they defend, and the other goalkeeper's kit. Teams swap ends at half-time, so the keeper you review defends the other goal after the break. Ignore the other team's goalkeeper completely. In "keeper", say in a few words how you recognised them.
-STEP 2, log every action by THAT goalkeeper, in time order: shots saved, caught or parried, goals conceded, crosses (claimed, punched or missed), 1v1s, distribution (throws, passes, goal kicks, kicks from hand), and clear positioning, starting-position or communication moments.
+STEP 2, log EVERY action by THAT goalkeeper, in time order, including routine ones: shots saved, caught or parried, goals conceded, crosses (claimed, punched or missed), 1v1s and through balls, back-passes received, distribution (throws, passes, goal kicks, kicks from hand), and clear positioning, starting-position or communication moments. A typical half has 15 to 40 goalkeeper actions; if you have far fewer, watch again for back-passes, collected balls and distribution you missed.
 TIMESTAMPS: give the moment the keeper acts on the ball (the save, catch, punch, throw or kick; for a goal, the moment the shot is struck), as M:SS in that video (H:MM:SS past an hour). Not when the attack starts. Be exact to the second.
 For each, give the type, a result rating, one short coaching note in plain words (what happened and what was good or should change), and "sure": false if you can't clearly see it is this goalkeeper.
 Then sum up the goalkeeper's performance: 2-4 strengths, 2-4 things to work on, and which training topics fit best.
@@ -141,23 +156,44 @@ export default async (request) => {
   // Match videos the coach already saved to the site: only their own uploads are accepted.
   const mine = u => typeof u === 'string' && uid && u.startsWith('https://firebasestorage.googleapis.com/') && decodeURIComponent(u).includes('/o/uploads/' + uid + '/');
   const stored = (Array.isArray(body.storage) ? body.storage : []).filter(mine).slice(0, 4);
-  const isMatch = body.mode === 'match', isVerify = body.mode === 'verify';
+  const mode = ['match', 'verify', 'keeper', 'drills', 'prepare'].includes(body.mode) ? body.mode : 'session';
+  const isMatch = mode === 'match', isVerify = mode === 'verify';
   const wins = isVerify && Array.isArray(body.windows) ? body.windows.slice(0, 10).map(x => ({v: Math.max(1, Math.min(4, parseInt(x.v, 10) || 1)), s: Math.max(0, Math.floor(+x.s || 0)), e: Math.max(1, Math.ceil(+x.e || 0)), t: String(x.t || '').slice(0, 9), type: String(x.type || '').slice(0, 20), note: String(x.note || '').slice(0, 200)})).filter(x => x.e > x.s && x.e - x.s <= 90) : [];
   if (isVerify && !wins.length) return json(400, 'Nothing to check.');
+  if (mode === 'prepare' && !stored.length) return json(400, 'No videos to prepare.');
   const file = files[0] || (stored.length ? {pending: true} : null);
   const id = file ? null : youtubeId(body.url || '');
   if (!file && !id) return json(400, 'That does not look like a YouTube link. For Instagram, TikTok or Facebook, save the video to your phone and upload it instead.');
-  const note = (typeof body.note === 'string' ? body.note.slice(0, 1000) : '') + (files.length > 1 && !isMatch && !isVerify ? `\n(There are ${files.length} videos, in order. Treat them as parts of one session and keep the drills in that order.)` : '');
-  // Long YouTube matches are watched in parts: seg = {start, end} in seconds.
-  const seg = id && isMatch && body.seg && Number.isFinite(+body.seg.start) && Number.isFinite(+body.seg.end) && +body.seg.end > +body.seg.start
-    ? {start: Math.max(0, Math.floor(+body.seg.start)), end: Math.min(6 * 3600, Math.ceil(+body.seg.end))} : null;
-  let mediaParts = file && !stored.length ? files.map(f => ({file_data: {mime_type: String(f.mime || 'video/mp4'), file_uri: f.uri}}))
-    : [Object.assign({file_data: {file_uri: 'https://www.youtube.com/watch?v=' + id}}, seg ? {video_metadata: {start_offset: seg.start + 's', end_offset: seg.end + 's'}} : {})];
-  const mmss = n => Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0');
-  // Close check: one clip per logged moment, at 4 frames a second.
+  const note = (typeof body.note === 'string' ? body.note.slice(0, 1500) : '') + (files.length > 1 && mode === 'session' && !body.seg ? `\n(There are ${files.length} videos, in order. Treat them as parts of one session and keep the drills in that order.)` : '');
+  // seg = {v, start, end}: watch only that stretch of video v (seconds). Used for long matches, the keeper check and single drills.
+  const sg = body.seg || {};
+  const seg = !isVerify && Number.isFinite(+sg.start) && Number.isFinite(+sg.end) && +sg.end > +sg.start
+    ? {v: Math.max(1, Math.min(4, parseInt(sg.v, 10) || 1)), start: Math.max(0, Math.floor(+sg.start)), end: Math.min(6 * 3600, Math.ceil(+sg.end))} : null;
+  const only = !seg && parseInt(body.only, 10) > 0 ? Math.min(4, parseInt(body.only, 10)) : 0;
+  const fps = mode === 'session' && seg ? 2 : null;   // a single drill is watched at 2 frames a second for better positions
+  const mmss = n => { n = Math.max(0, Math.round(n)); const h = Math.floor(n / 3600), m = Math.floor(n % 3600 / 60), x = n % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
+  const ytPart = () => ({file_data: {file_uri: 'https://www.youtube.com/watch?v=' + id}});
+  const filePart = f => ({file_data: {mime_type: String(f.mime || 'video/mp4'), file_uri: f.uri}});
   const clip = (base, x) => Object.assign({}, base, {video_metadata: {start_offset: x.s + 's', end_offset: x.e + 's', fps: 4}});
-  if (isVerify && !stored.length) mediaParts = wins.map(x => clip(mediaParts[Math.min(mediaParts.length - 1, x.v - 1)], x));
-  const segNote = seg ? `\nIMPORTANT: you are only watching the part of the video from ${mmss(seg.start)} to ${mmss(seg.end)}. Give every timestamp as its position in the FULL video (between ${mmss(seg.start)} and ${mmss(seg.end)}), and base the summary, strengths and things to work on only on this part.` : '';
+  // What Gemini watches, once any stored videos have been copied across.
+  const buildParts = () => {
+    const base = id ? [ytPart()] : files.map(filePart);
+    if (isVerify) return wins.map(x => clip(base[Math.min(base.length - 1, x.v - 1)], x));
+    if (seg) return [Object.assign({}, base[Math.min(base.length - 1, seg.v - 1)], {video_metadata: Object.assign({start_offset: seg.start + 's', end_offset: seg.end + 's'}, fps ? {fps} : {})})];
+    if (only) return [base[Math.min(base.length - 1, only - 1)]];   // one whole video of several
+    return base;
+  };
+  let mediaParts = stored.length ? [] : buildParts();
+  const many = files.length > 1 || stored.length > 1;
+  const where = seg && many ? ' of video ' + seg.v : '';
+  const segNote = !seg ? '' : mode === 'session' ? `\nIMPORTANT: you are only watching ONE drill, "${String(body.drill || '').slice(0, 80)}", from ${mmss(seg.start)} to ${mmss(seg.end)}${where}. Describe only this drill (with all its progressions) in full detail; give timestamps as positions in the full video.`
+    : `\nIMPORTANT: you are only watching the part${where} from ${mmss(seg.start)} to ${mmss(seg.end)}. Give every timestamp as its position in the FULL video (between ${mmss(seg.start)} and ${mmss(seg.end)})${isMatch ? ', and base the summary, strengths and things to work on only on this part' : ''}.`;
+  const promptText = () => isVerify ? VERIFY_PROMPT(note.trim(), wins) : isMatch ? MATCH_PROMPT(note.trim(), 1) + segNote : mode === 'keeper' ? KEEPER_PROMPT(note.trim()) + segNote : mode === 'drills' ? DRILLS_PROMPT(note.trim()) + (many ? `\nThere are ${Math.max(files.length, stored.length)} videos, in order; add "v": the number of the video each drill is in, with its times in that video.` : '') : PROMPT(note.trim()) + segNote;
+  const genConfig = isVerify ? {temperature: 0.1, maxOutputTokens: 5000, responseMimeType: 'application/json'}
+    : isMatch ? {temperature: 0.2, maxOutputTokens: 14000, responseMimeType: 'application/json', mediaResolution: 'MEDIA_RESOLUTION_LOW'}
+    : mode === 'keeper' ? {temperature: 0.1, maxOutputTokens: 1500, responseMimeType: 'application/json'}
+    : mode === 'drills' ? {temperature: 0.1, maxOutputTokens: 3000, responseMimeType: 'application/json', mediaResolution: 'MEDIA_RESOLUTION_LOW'}
+    : null;
 
   // 3. Ask Gemini to watch it, streaming so long videos don't time out.
   // Netlify needs the response to start within 40 seconds, but Gemini can take longer to watch a video.
@@ -178,10 +214,9 @@ export default async (request) => {
         // Bring stored match videos across to Google first (can take a minute for big files).
         if (stored.length) {
           for (const [k, u] of stored.entries()) { send(': copying video ' + (k + 1) + '\n\n'); files.push(await fromStorage(u, key, G)); }
-          mediaParts = files.map(f => ({file_data: {mime_type: String(f.mime || 'video/mp4'), file_uri: f.uri}}));
-          // Tell the page which copies Google now has, so the close check can reuse them without copying again.
+          // Tell the page which copies Google now has, so later steps can reuse them without copying again.
           send('data: ' + JSON.stringify({gkFiles: files.map(f => ({name: f.name, uri: f.uri, mime: f.mime}))}) + '\n\n');
-          if (isVerify) mediaParts = wins.map(x => clip(mediaParts[Math.min(mediaParts.length - 1, x.v - 1)], x));
+          mediaParts = buildParts();
         }
         for (const [k, f] of files.entries()) {
           for (let n = 0; n < 60; n++) {
@@ -192,15 +227,16 @@ export default async (request) => {
             await new Promise(res => setTimeout(res, 3000));
           }
         }
+        if (mode === 'prepare') return;   // only copying the videos across
         let last = '', status = 0;
-        let meta = false;
+        let meta = true;   // false once a model refuses a custom frame rate
         for (let k = start; k < models.length; k++) {
           const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(models[k])}:streamGenerateContent?alt=sse`, {
             method: 'POST',
             headers: {'content-type': 'application/json', 'x-goog-api-key': key},
             body: JSON.stringify({
-              contents: [{parts: [...mediaParts.map(m => Object.assign({}, m, meta ? {video_metadata: {fps: 2}} : {})), {text: isVerify ? VERIFY_PROMPT(note.trim(), wins) : isMatch ? MATCH_PROMPT(note.trim(), files.length || 1) + segNote : PROMPT(note.trim())}]}],
-              generationConfig: isVerify ? {temperature: 0.1, maxOutputTokens: 5000, responseMimeType: 'application/json'} : isMatch ? {temperature: 0.2, maxOutputTokens: 12000, responseMimeType: 'application/json', mediaResolution: 'MEDIA_RESOLUTION_LOW'} : {temperature: 0.3, maxOutputTokens: 6000}
+              contents: [{parts: [...mediaParts.map(m => meta || !m.video_metadata || !m.video_metadata.fps ? m : Object.assign({}, m, {video_metadata: Object.assign({}, m.video_metadata, {fps: undefined})})), {text: promptText()}]}],
+              generationConfig: genConfig || {temperature: 0.3, maxOutputTokens: 7000}
             })
           });
           if (r.ok && r.body) {
