@@ -125,7 +125,29 @@
       if (!document.querySelector('script[src*="youtube.com/iframe_api"]')) { const sc = document.createElement('script'); sc.src = 'https://www.youtube.com/iframe_api'; sc.onerror = () => done(null); document.head.appendChild(sc); }
     });
   }
-  const parse = text => JSON.parse(text.replace(/^```(json)?/m, '').replace(/```\s*$/m, '').trim());
+  // Read the AI's JSON. If its answer was cut off, keep every complete moment (or check) instead of losing the whole part.
+  const parse = text => {
+    const t = text.replace(/^```(json)?/m, '').replace(/```\s*$/m, '').trim();
+    try { return JSON.parse(t); } catch (err) {
+      const out = {}, grab = key => { const m = new RegExp('"' + key + '"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"').exec(t); if (m) { try { out[key] = JSON.parse('"' + m[1] + '"'); } catch (e) {} } };
+      ['summary', 'keeper'].forEach(grab);
+      for (const key of ['moments', 'checks']) {
+        const at = t.indexOf('"' + key + '"'); if (at < 0) continue;
+        const items = []; let i = t.indexOf('[', at), depth = 0, start = -1, inStr = false;
+        for (i = i + 1; i > 0 && i < t.length; i++) {
+          const ch = t[i];
+          if (inStr) { if (ch === '\\') i++; else if (ch === '"') inStr = false; continue; }
+          if (ch === '"') inStr = true;
+          else if (ch === '{') { if (depth++ === 0) start = i; }
+          else if (ch === '}') { if (--depth === 0 && start >= 0) { try { items.push(JSON.parse(t.slice(start, i + 1))); } catch (e) {} start = -1; } }
+          else if (ch === ']' && depth === 0) break;
+        }
+        if (items.length) out[key] = items;
+      }
+      if (out.moments || out.checks) return out;
+      throw err;
+    }
+  };
   // The AI's answer doesn't always have the same shape (sometimes a list, sometimes wrapped in another object): find the review in it.
   const shape = j => {
     if (Array.isArray(j)) { const objs = j.filter(x => x && typeof x === 'object'); if (objs.length && objs.every(x => 't' in x || 'type' in x)) return {moments: objs}; const all = objs.map(shape); return {summary: all.map(x => x.summary || '').filter(Boolean).join(' '), keeper: (all.find(x => x.keeper) || {}).keeper || '', strengths: all.flatMap(x => x.strengths || []), workOn: all.flatMap(x => x.workOn || []), topics: all.flatMap(x => x.topics || []), moments: all.flatMap(x => x.moments || [])}; }
