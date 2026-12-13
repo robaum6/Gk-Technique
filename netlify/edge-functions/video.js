@@ -194,8 +194,11 @@ export default async (request) => {
   const ytPart = () => ({file_data: {file_uri: 'https://www.youtube.com/watch?v=' + id}});
   const filePart = f => ({file_data: {mime_type: String(f.mime || 'video/mp4'), file_uri: f.uri}});
   const clip = (base, x) => Object.assign({}, base, {video_metadata: {start_offset: x.s + 's', end_offset: x.e + 's', fps: 3}});
+  const exp = body.exp && typeof body.exp === 'object' ? body.exp : {};   // optional test settings: {fps, res}
+  const expFps = (isMatch || isVerify) && Number(exp.fps) > 0 ? Math.max(0.2, Math.min(5, Number(exp.fps))) : null;
   // What Gemini watches, once any stored videos have been copied across.
-  const buildParts = () => {
+  const buildParts = () => (expFps ? buildParts0().map(m => Object.assign({}, m, {video_metadata: Object.assign({}, m.video_metadata || {}, {fps: expFps})})) : buildParts0());
+  const buildParts0 = () => {
     const base = id ? [ytPart()] : files.map(filePart);
     if (isVerify) return wins.map(x => clip(base[Math.min(base.length - 1, x.v - 1)], x));
     if (seg) return [Object.assign({}, base[Math.min(base.length - 1, seg.v - 1)], {video_metadata: Object.assign({start_offset: seg.start + 's', end_offset: seg.end + 's'}, fps ? {fps} : {})})];
@@ -208,11 +211,14 @@ export default async (request) => {
   const segNote = !seg ? '' : mode === 'session' ? `\nIMPORTANT: you are only watching ONE drill, "${String(body.drill || '').slice(0, 80)}", from ${mmss(seg.start)} to ${mmss(seg.end)}${where}. Describe only this drill (with all its progressions) in full detail; give timestamps as positions in the full video.`
     : `\nIMPORTANT: you are only watching the part${where} from ${mmss(seg.start)} to ${mmss(seg.end)}. Give every timestamp as its position in the FULL video (between ${mmss(seg.start)} and ${mmss(seg.end)})${isMatch ? ', and base the summary, strengths and things to work on only on this part' : ''}.`;
   const promptText = () => isVerify ? VERIFY_PROMPT(note.trim(), wins) : isMatch ? MATCH_PROMPT(note.trim(), 1) + segNote : mode === 'keeper' ? KEEPER_PROMPT(note.trim()) + segNote : mode === 'drills' ? DRILLS_PROMPT(note.trim()) + (many ? `\nThere are ${Math.max(files.length, stored.length)} videos, in order; add "v": the number of the video each drill is in, with its times in that video.` : '') : PROMPT(note.trim()) + segNote;
-  const genConfig = isVerify ? {temperature: 0.1, maxOutputTokens: 6000, responseMimeType: 'application/json', mediaResolution: 'MEDIA_RESOLUTION_HIGH'}
-    : isMatch ? {temperature: 0.2, maxOutputTokens: 14000, responseMimeType: 'application/json', mediaResolution: 'MEDIA_RESOLUTION_LOW'}
-    : mode === 'keeper' ? {temperature: 0.1, maxOutputTokens: 1500, responseMimeType: 'application/json'}
-    : mode === 'drills' ? {temperature: 0.1, maxOutputTokens: 3000, responseMimeType: 'application/json', mediaResolution: 'MEDIA_RESOLUTION_LOW'}
+  // Output limits are generous: these models spend part of the allowance thinking before they answer, and a cut-off answer loses moments.
+  const RES = {low: 'MEDIA_RESOLUTION_LOW', medium: 'MEDIA_RESOLUTION_MEDIUM', high: 'MEDIA_RESOLUTION_HIGH'};
+  const genConfig = isVerify ? {temperature: 0.1, maxOutputTokens: 24000, responseMimeType: 'application/json', mediaResolution: RES[exp.res] || 'MEDIA_RESOLUTION_HIGH'}
+    : isMatch ? {temperature: 0.2, maxOutputTokens: 40000, responseMimeType: 'application/json', mediaResolution: RES[exp.res] || 'MEDIA_RESOLUTION_LOW'}
+    : mode === 'keeper' ? {temperature: 0.1, maxOutputTokens: 12000, responseMimeType: 'application/json'}
+    : mode === 'drills' ? {temperature: 0.1, maxOutputTokens: 12000, responseMimeType: 'application/json', mediaResolution: 'MEDIA_RESOLUTION_LOW'}
     : null;
+
 
   // 3. Ask Gemini to watch it, streaming so long videos don't time out.
   // Netlify needs the response to start within 40 seconds, but Gemini can take longer to watch a video.
@@ -255,7 +261,7 @@ export default async (request) => {
             headers: {'content-type': 'application/json', 'x-goog-api-key': key},
             body: JSON.stringify({
               contents: [{parts: [...mediaParts.map(m => meta || !m.video_metadata || !m.video_metadata.fps ? m : Object.assign({}, m, {video_metadata: Object.assign({}, m.video_metadata, {fps: undefined})})), {text: promptText()}]}],
-              generationConfig: genConfig || {temperature: 0.3, maxOutputTokens: 7000}
+              generationConfig: genConfig || {temperature: 0.3, maxOutputTokens: 20000}
             })
           });
           if (r.ok && r.body) {
