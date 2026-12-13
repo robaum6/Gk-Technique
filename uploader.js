@@ -625,6 +625,7 @@ G.views.library = libView;
 /* ---------- Extra rules when the notes were written from a video ---------- */
 const VIDEO_RULES = `
 These notes were written by an AI that watched a video. Extra rules:
+- Every drill in the notes becomes its own block, in order. Do not merge, skip or shorten drills. Ignore the "Camera:" lines (they only helped the AI work out positions).
 - The notes give positions as (x, y) on the SAME grid as the diagram language below. Put every player, goal, mannequin, pole and cone at exactly those coordinates. Do not move them for looks.
 - Keep each activity to 3-5 steps. One step = one ball action (pass, shot, cross, throw, dribble) plus what the goalkeeper does in response, in the same step. Do NOT make separate steps for goalkeeper reactions such as "GK sets", "GK saves", "GK recovers"; fold them into the step of the ball they react to.
 - Give letters (A, B, C…) only to ball actions, and draw exactly one arrow per letter from the player who plays the ball to where it goes. Only add a "g" goalkeeper arrow when the goalkeeper clearly moves to a new spot, and give it the same letter as the step it belongs to.
@@ -662,10 +663,44 @@ ${DSL}
 
 ${SCHEMA}
 Also allowed: "warm": {"id": one of ${G.warmups.map(w => '"' + w.id + '"').join(', ')}, "note": "twist"} or null, "end": {"name": "end of session game", "min": "", "setup": "", "seq": [], "reps": "", "score": "", "cp": [], "dg": ""} or null, "easier": "", "harder": "".` +
-  (prev ? `\n\nCurrent session:\n${JSON.stringify(prev)}\n\nThe coach asks: <<<${notes.slice(0, 2000)}>>>\nReturn the full updated JSON. Change only what the coach asked for.` : `\n\nCoach's notes:\n<<<${notes.slice(0, 9000)}>>>`);
+  (prev ? `\n\nCurrent session:\n${JSON.stringify(prev)}\n\nThe coach asks: <<<${notes.slice(0, 2000)}>>>\nReturn the full updated JSON. Change only what the coach asked for.` : `\n\nCoach's notes:\n<<<${notes.slice(0, opts.video ? 24000 : 9000)}>>>`);
   const r = await sample(p, {modelTier: 'complex'});
   if (r.truncated) throw new Error('The answer was cut off. Try shorter notes.');
-  return clean(parseJSON(r.text));
+  const out = clean(parseJSON(r.text));
+  if (opts.video) tidyDiagrams(out);
+  return out;
+}
+// Diagram tidy-up after an AI draft: arrows that start next to a player start exactly on that player and are linked to them,
+// goalkeeper moves are linked to the goalkeeper, nothing sits off the pitch, and a goal is drawn when none is.
+function fixDg(dg) {
+  if (typeof dg !== 'string' || !dg.trim()) return dg;
+  const cmds = dg.split(';').map(c => c.trim()).filter(Boolean), people = [];
+  const num = v => Math.round(Math.max(-40, Math.min(105, +v)) * 10) / 10;
+  const out = cmds.map(c => {
+    const w = c.split(/\s+/), k = w[0];
+    if (/^[KSAD]$/.test(k) && w.length >= 3 && isFinite(w[1]) && isFinite(w[2])) {
+      w[1] = num(w[1]); w[2] = num(w[2]);
+      people.push({kind: k, x: +w[1], y: +w[2], label: w[3] || (k === 'K' ? 'GK' : '')});
+    } else if (/^[CO PMHBNQT]$/.test(k) && w.length >= 3 && isFinite(w[1]) && isFinite(w[2])) { w[1] = num(w[1]); w[2] = num(w[2]); }
+    return w;
+  });
+  const near = (x, y, r, only) => { let best = null, bd = r; for (const p of people) { if (only && p.kind !== only) continue; const d = Math.hypot(p.x - x, p.y - y); if (d <= bd) { bd = d; best = p; } } return best; };
+  for (const w of out) {
+    if (!/^[pshrgd]$/.test(w[0]) || w.length < 5 || ![1, 2, 3, 4].every(i => isFinite(w[i]))) continue;
+    for (const i of [1, 2, 3, 4]) w[i] = num(w[i]);
+    const at = w.findIndex((x, i) => i > 4 && /^@/.test(x));
+    let who = at > 0 ? people.find(p => p.label && '@' + p.label === w[at]) : null;
+    if (!who) who = w[0] === 'g' ? near(+w[1], +w[2], 5, 'K') : near(+w[1], +w[2], 3);
+    if (!who || !who.label) continue;
+    if (Math.hypot(who.x - w[1], who.y - w[2]) <= 4) { w[1] = who.x; w[2] = who.y; }
+    if (at < 0) w.push('@' + who.label);
+  }
+  const s = out.map(w => w.join(' '));
+  if (people.some(p => p.kind === 'K') && !s.some(c => /^(G|F|FULL|N|L)\b/.test(c))) s.unshift('G');   // a keeper with nothing to defend: draw the goal
+  return s.join(';');
+}
+function tidyDiagrams(x) {
+  try { [...((x.tech && x.tech.progs) || []), x.game, x.end].forEach(b => { if (b && b.dg) b.dg = fixDg(b.dg); }); } catch (e) {}
 }
 window.GKStore = {
   get ready() { return ready; }, get db() { return db; }, get me() { return me; }, get isAdmin() { return isAdmin; }, get isOwner() { return isOwner; }, get canWrite() { return canWrite; }, get hasClaude() { return !!sample; },

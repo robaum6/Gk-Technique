@@ -244,8 +244,33 @@ function landing() {
         }
         src = vidRefs.length > 1 ? vidRefs : vidRefs[0];
       }
-      st2.textContent = (Array.isArray(src) ? 'AI is watching the ' + src.length + ' videos.' : 'AI is watching the video.') + ' This can take a minute or two…';
-      const notes = await window.GKVideo(src, note, t => { st2.textContent = 'AI is watching the video and writing up the drills… (' + t.split(/\s+/).length + ' words so far)'; }, n => { st2.textContent = 'Google\'s video AI is busy. Trying again (' + n + ' of 3)…'; });
+      const busyMsg = n => { st2.textContent = 'Google\'s video AI is busy. Trying again (' + n + ' of 3)…'; };
+      const base = typeof src === 'string' ? {url: src} : {files: Array.isArray(src) ? src : [src]};
+      // 1. List the drills with their start and end times. 2. Watch each drill on its own, at a higher frame rate.
+      st2.textContent = 'AI is finding each drill in the video…';
+      let drills = [];
+      try {
+        const j = JSON.parse((await window.GKVideo(Object.assign({mode: 'drills'}, base), note, null, busyMsg)).replace(/^```(json)?/m, '').replace(/```\s*$/m, '').trim());
+        if (j.gk === false) throw new Error('That video does not seem to show goalkeeper training.');
+        const ts = t => String(t || '').split(':').reduce((a, x) => a * 60 + (+x || 0), 0);
+        drills = (j.drills || []).map(d => ({name: String(d.name || 'Drill').slice(0, 80), v: Math.max(1, Math.min(4, parseInt(d.v, 10) || 1)), start: Math.max(0, ts(d.start) - 3), end: ts(d.end) + 3})).filter(d => d.end - d.start >= 8).slice(0, 12);
+      } catch (e) { if (/goalkeeper training/.test(e.message || '')) throw e; drills = []; }
+      let notes = '';
+      if (drills.length >= 2) {
+        const out = [];
+        for (const [k, d] of drills.entries()) {
+          const lab = `AI is watching drill ${k + 1} of ${drills.length}: ${d.name}…`;
+          st2.textContent = lab;
+          try { out.push((await window.GKVideo(Object.assign({seg: {v: d.v, start: d.start, end: d.end}, drill: d.name}, base), note, t => { st2.textContent = lab + ' (' + t.split(/\s+/).length + ' words)'; }, busyMsg)).trim()); }
+          catch (e) { if (/goalkeeper training/.test(e.message || '')) continue; throw e; }
+        }
+        notes = out.join('\n\n');
+      }
+      if (!notes) {
+        // One drill, or the drill list didn't work: watch the whole video in one go.
+        st2.textContent = (Array.isArray(src) ? 'AI is watching the ' + src.length + ' videos.' : 'AI is watching the video.') + ' This can take a minute or two…';
+        notes = await window.GKVideo(src, note, t => { st2.textContent = 'AI is watching the video and writing up the drills… (' + t.split(/\s+/).length + ' words so far)'; }, busyMsg);
+      }
       $('#dzytnotes').value = notes.replace(/\*\*/g, '');
       $('#dzytrev').hidden = false; yt.hidden = true;
       st2.textContent = 'Done watching. Check the write-up below, then build the session.';

@@ -65,7 +65,7 @@
     bindNew();
   }
 
-  const listHTML = () => list.length ? `<ul class="dzlist mrlist">${list.map(m => `<li><a href="#match-${esc(m.id)}"><b>${esc(m.title || 'Match')}</b><span>${esc([m.date, m.keeper].filter(Boolean).join(' · '))}${m.status === 'done' ? ` · ${(m.moments || []).length} moments` : m.status === 'error' ? ' · <em class="vtag priv">Needs another try</em>' : ' · <em class="vtag">Analysing…</em>'}</span></a></li>`).join('')}</ul>` : '<p class="small">No reviews yet.</p>';
+  const listHTML = () => list.length ? `<ul class="dzlist mrlist">${list.map(m => `<li><a href="#match-${esc(m.id)}"><b>${esc(m.title || 'Match')}</b><span>${esc([m.date, m.keeper].filter(Boolean).join(' · '))}${m.status === 'done' ? ` · ${(m.moments || []).length} moments` : m.status === 'error' ? ' · <em class="vtag priv">Needs another try</em>' : m.status === 'confirm' ? ' · <em class="vtag priv">Confirm your keeper</em>' : ' · <em class="vtag">Analysing…</em>'}</span></a></li>`).join('')}</ul>` : '<p class="small">No reviews yet.</p>';
   let picks = [];
   function bindNew() {
     picks = [];
@@ -98,9 +98,10 @@
         else {
           const assets = await window.claude.use('assets'), total = picks.reduce((a, f) => a + f.size, 0); let done = 0;
           doc.videos = [];
+          const durs = await Promise.all(picks.map(f => fileLength(URL.createObjectURL(f))));
           for (const [k, f] of picks.entries()) {
             const r = await assets.uploadWithProgress(f, p => { st.textContent = `Saving video ${k + 1} of ${picks.length}… ${Math.round((done + p * f.size) / total * 100)}%`; });
-            doc.videos.push({url: r.url, name: f.name.slice(0, 120)}); done += f.size;
+            doc.videos.push(Object.assign({url: r.url, name: f.name.slice(0, 120)}, durs[k] ? {dur: Math.round(durs[k])} : {})); done += f.size;
           }
         }
         doc.status = 'analysing';
@@ -112,7 +113,6 @@
   }
 
   /* ---------- AI ---------- */
-  const SEG = 40 * 60;   // long YouTube videos are watched 40 minutes at a time (the AI can only take in so much at once)
   // How long a YouTube video is, from YouTube's own player (null if it can't tell).
   function ytLength(id) {
     return new Promise(res => {
@@ -130,66 +130,90 @@
   const byCount = (lists, n) => { const c = new Map(); lists.flat().forEach(x => { const k = String(x).trim(); if (k) c.set(k, (c.get(k) || 0) + 1); }); return [...c.entries()].sort((a, b) => b[1] - a[1]).slice(0, n).map(e => e[0]); };
 
   const running = {};
+  // Keep the list in step with a review the page has just changed, so a redraw doesn't show an older copy.
+  const patch = (id, doc) => { const it = list.find(x => x.id === id); if (it) Object.assign(it, JSON.parse(JSON.stringify(doc))); };
+  const SEG20 = 20 * 60;   // every video is watched 20 minutes at a time: shorter parts mean fewer missed moments
+  const parts20 = (v, len) => { const out = []; for (let s0 = 0; s0 < len; s0 += SEG20) out.push({v, start: Math.max(0, s0 - 15), end: Math.min(Math.ceil(len), s0 + SEG20)}); if (out.length > 1 && out[out.length - 1].end - out[out.length - 1].start < 150) { out[out.length - 2].end = out.pop().end; } return out; };
+  // Length of a saved video, read from the file itself.
+  const fileLength = url => new Promise(res => { const v = document.createElement('video'); v.preload = 'metadata'; const to = setTimeout(() => res(null), 20000); v.onloadedmetadata = () => { clearTimeout(to); res(isFinite(v.duration) ? v.duration : null); }; v.onerror = () => { clearTimeout(to); res(null); }; v.src = url; });
+  const noteOf = doc => [doc.keeper && `The goalkeeper's name is ${doc.keeper}.`, doc.kit && `The goalkeeper to review wears: ${doc.kit}.`, doc.other && `The OTHER team's goalkeeper (ignore them) wears: ${doc.other}.`,
+    doc.side && `In the first half, the goalkeeper to review defends the goal on the ${doc.side} of the screen (so the ${doc.side === 'left' ? 'right' : 'left'} goal in the second half).`,
+    doc.keeperOk && `CONFIRMED BY THE COACH from the footage: the goalkeeper to review is ${doc.keeperOk}`, doc.focus && `Focus: ${doc.focus}.`].filter(Boolean).join(' ');
+  const describe = g => g ? [g.ours && g.ours.kit, g.ours && g.ours.number && 'number ' + g.ours.number, g.ours && g.ours.goal && g.ours.goal !== 'unclear' && 'defending the ' + g.ours.goal + ' goal on screen at ' + (g.ours.seenAt || 'the start')].filter(Boolean).join(', ') : '';
+
   async function analyse(id, doc) {
     if (running[id]) return;
     running[id] = true;
     const say = t => { const el = $('#mrlive'); if (el && location.hash === '#match-' + id) el.textContent = t; };
     const busy = n => say('Google\'s video AI is busy. Trying again (' + n + ' of 3)…');
+    // Save, and update the list straight away so a redraw doesn't see the old status and start this again.
+    const store = async extra => { Object.assign(doc, extra); patch(id, doc); try { await col().doc(id).set(doc); } catch (e) {} };
+    let gFiles = null;
+    const call = async (body, label) => window.GKVideo(Object.assign({}, body, doc.yt ? {url: doc.yt} : {files: gFiles}), noteOf(doc), label ? t => say(label + ' (' + (t.match(/"t"\s*:/g) || []).length + ' moments so far)') : null, busy);
+    // Uploaded videos are copied to Google once; every later step reuses the copies.
+    const prepare = async () => { if (doc.yt) return; say('Getting the videos ready for the AI… (big files can take a minute)'); await window.GKVideo({storage: doc.videos.map(v => v.url), mode: 'prepare', onFiles: f => { gFiles = f; }}, '', null, busy); if (!gFiles) throw new Error('The videos could not be prepared. Try again.'); };
     try {
-      const note = [doc.keeper && `The goalkeeper's name is ${doc.keeper}.`, doc.kit && `The goalkeeper to review wears: ${doc.kit}.`, doc.other && `The OTHER team's goalkeeper (ignore them) wears: ${doc.other}.`,
-        doc.side && `In the first half, the goalkeeper to review defends the goal on the ${doc.side} of the screen (so the ${doc.side === 'left' ? 'right' : 'left'} goal in the second half).`, doc.focus && `Focus: ${doc.focus}.`].filter(Boolean).join(' ');
-      let parts = [], gFiles = null;
-      if (doc.yt) {
-        // Split long videos up front. Parts already finished (doc.partial) are kept if the analysis is resumed.
-        let len = doc.len || null;
-        if (!len) { say('Checking how long the video is…'); len = await ytLength(ytId(doc.yt)); if (len) doc.len = Math.round(len); }
-        if (len && len > SEG + 300) for (let s0 = 0; s0 < len; s0 += SEG) parts.push({start: Math.max(0, s0 - 15), end: Math.min(Math.ceil(len), s0 + SEG)});
+      // 1. How long each video is.
+      if (doc.yt && !doc.len) { say('Checking how long the video is…'); const len = await ytLength(ytId(doc.yt)); if (len) doc.len = Math.round(len); }
+      if (!doc.yt) for (const v of doc.videos) if (!v.dur) { say('Checking how long the videos are…'); const d = await fileLength(v.url); if (d) v.dur = Math.round(d); }
+      await prepare();
+      // 2. Which keeper? The AI says who it would follow and the coach confirms, before the long analysis.
+      if (!doc.keeperOk) {
+        say('Finding your goalkeeper in the first few minutes…');
+        const st0 = doc.yt ? 0 : 0, en0 = Math.min(240, doc.yt ? (doc.len || 240) : (doc.videos[0].dur || 240));
+        let guess = null;
+        try { guess = parse(await call({mode: 'keeper', seg: {v: 1, start: st0, end: Math.max(30, en0)}})); } catch (e) { if (e instanceof SyntaxError) guess = null; else throw e; }
+        await store({status: 'confirm', guess: guess || {ours: {}, other: {}, sure: false}});
+        running[id] = false;
+        if (location.hash === '#match-' + id) review(id);
+        return;
       }
-      const run1 = async (seg, label) => {
-        const src = doc.yt ? Object.assign({url: doc.yt, mode: 'match'}, seg ? {seg} : {}) : {storage: doc.videos.map(v => v.url), mode: 'match', onFiles: f => { gFiles = f; }};
-        return parse(await window.GKVideo(src, note, t => say(label + ' (' + (t.match(/"t"\s*:/g) || []).length + ' moments so far)'), busy));
-      };
+      // 3. Watch every video in 20-minute parts (finished parts are kept if this is resumed).
+      let parts = [];
+      if (doc.yt) parts = doc.len ? parts20(1, doc.len) : [];
+      else doc.videos.forEach((v, k) => { parts.push(...(v.dur ? parts20(k + 1, v.dur) : [{v: k + 1, start: 0, end: 0}])); });
       let results;
       if (!parts.length) {
+        // A YouTube video whose length is unknown: try it whole, and split it if Google says it's too long.
         say('AI is watching the match. This can take a few minutes for long videos…');
-        try { results = [await run1(null, 'AI is watching the match and logging moments…')]; }
+        try { results = [await call({mode: 'match'}, 'AI is watching the match and logging moments…').then(parse)]; results[0].v = 1; }
         catch (e) {
-          // Too long after all: work out the length from Google's answer and split it.
-          const m = /TOO_LONG (\d+)/.exec((e && e.message) || '');
-          if (!doc.yt || !m) throw e;
-          const len = Math.ceil(+m[1] / 95 * 1.03); doc.len = len;
-          for (let s0 = 0; s0 < len; s0 += SEG) parts.push({start: Math.max(0, s0 - 15), end: Math.min(len, s0 + SEG)});
+          const m = /TOO_LONG (\d+)/.exec((e && e.message) || ''); if (!m) throw e;
+          doc.len = Math.ceil(+m[1] / 95 * 1.03); parts = parts20(1, doc.len);
         }
       }
       if (parts.length) {
         const key = JSON.stringify(parts), prev = doc.partial && doc.partial.key === key ? doc.partial.done : [];
         results = prev.slice();
         for (let k = results.length; k < parts.length; k++) {
-          const lab = `Long video: watching part ${k + 1} of ${parts.length} (${mmss(parts[k].start)}–${mmss(parts[k].end)})…`;
+          const p = parts[k], whole = !p.end;
+          const lab = parts.length > 1 ? `Watching part ${k + 1} of ${parts.length}${doc.videos && doc.videos.length > 1 ? ' (video ' + p.v + ')' : ''}${whole ? '' : ' · ' + mmss(p.start) + '–' + mmss(p.end)}…` : 'AI is watching the match and logging moments…';
           say(lab);
-          results.push(await run1(parts[k], lab));
-          doc.partial = {key, done: results};
-          try { await col().doc(id).set(Object.assign({}, doc, {status: 'analysing'})); } catch (e) {}
+          let j;
+          try { j = parse(await call(Object.assign({mode: 'match'}, whole ? (doc.yt ? {} : {only: p.v}) : {seg: p}), lab)); }
+          catch (e) { if (!doc.yt && /not found|NOT_FOUND|PERMISSION|does not exist|expired/i.test(e.message || '')) { gFiles = null; await prepare(); j = parse(await call(Object.assign({mode: 'match'}, whole ? {only: p.v} : {seg: p}), lab)); } else throw e; }
+          j.v = p.v;
+          results.push(j);
+          await store({partial: {key, done: results}, status: 'analysing'});
         }
       }
-      // Combine the parts: every moment (minus repeats where parts overlap), the most common strengths, work-ons and topics.
-      let moments = cleanMoments(results.flatMap(j => j.moments || [])).sort((a, b) => a.v - b.v || secs(a.t) - secs(b.t));
+      // 4. Combine the parts: every moment (minus repeats where parts overlap), the most common strengths, work-ons and topics.
+      let moments = cleanMoments(results.flatMap(j => (j.moments || []).map(m => Object.assign({}, m, {v: j.v || m.v})))).sort((a, b) => a.v - b.v || secs(a.t) - secs(b.t));
       moments = moments.filter((m, i) => !moments.slice(0, i).some(o => o.v === m.v && o.type === m.type && Math.abs(secs(o.t) - secs(m.t)) <= 5));
       let summary = results.map(j => String(j.summary || '').trim()).filter(Boolean).join(' ');
       if (summary.length > 800) summary = summary.slice(0, 800).replace(/[^.!?]*$/, '') || summary.slice(0, 800);
       const out = Object.assign({}, doc, {status: 'done', summary, strengths: byCount(results.map(j => (j.strengths || []).slice(0, 5)), 5).map(x => x.slice(0, 200)),
         workOn: byCount(results.map(j => (j.workOn || []).slice(0, 5)), 5).map(x => x.slice(0, 200)), topics: byCount(results.map(j => (j.topics || []).filter(t => TOPICS[t])), 4), moments, error: ''});
-      delete out.partial;
-      out.keeperSeen = String((results.find(j => j.keeper) || {}).keeper || '').slice(0, 200);
-      // Close check: re-watch about 25 seconds around each moment at a higher frame rate, to confirm it's our keeper and pin the exact second.
+      delete out.partial; delete out.guess;
+      out.keeperSeen = doc.keeperOk || String((results.find(j => j.keeper) || {}).keeper || '').slice(0, 200);
+      // 5. Close check: re-watch about 25 seconds around each moment at a higher frame rate, to confirm it's our keeper and pin the exact second.
       if (moments.length && (doc.yt || gFiles)) {
         const B = 8, batches = [];
         for (let i = 0; i < moments.length; i += B) batches.push(moments.slice(i, i + B));
         let checked = 0, one = false;
-        const check = async (group, bi) => {
+        const check = async group => {
           const windows = group.map(m => ({v: m.v, s: Math.max(0, secs(m.t) - 12), e: secs(m.t) + 12, t: m.t, type: m.type, note: m.note}));
-          const src = doc.yt ? {url: doc.yt, mode: 'verify', windows} : {files: gFiles, mode: 'verify', windows};
-          const j = parse(await window.GKVideo(src, note, null, busy));
+          const j = parse(await call({mode: 'verify', windows}));
           (j.checks || []).forEach(c => {
             const m = group[(parseInt(c.i, 10) || 0) - 1]; if (!m) return;
             const w = windows[group.indexOf(m)], t = secs(c.t);
@@ -199,14 +223,13 @@
             if (TYPES[c.type]) m.type = c.type;
             if (RES[c.result]) m.result = c.result;
             if (c.note) m.note = String(c.note).slice(0, 400);
-            m.ok = true;
           });
         };
         for (let bi = 0; bi < batches.length; bi++) {
           say(`Checking each moment closely: ${Math.min(moments.length, (bi + 1) * B)} of ${moments.length}…`);
           try {
-            if (one) { for (const m of batches[bi]) { try { await check([m], bi); } catch (e) {} } }
-            else await check(batches[bi], bi);
+            if (one) { for (const m of batches[bi]) { try { await check([m]); } catch (e) {} } }
+            else await check(batches[bi]);
             checked++;
           } catch (e) {
             if (/ONE_AT_A_TIME/.test(e.message || '')) { one = true; bi--; continue; }   // Google wants one clip per request
@@ -214,16 +237,28 @@
           }
         }
         const dropped = moments.filter(m => m.drop).length;
-        out.moments = moments.filter(m => !m.drop).map(({drop, ok, ...m}) => m).sort((a, b) => a.v - b.v || secs(a.t) - secs(b.t));
+        out.moments = moments.filter(m => !m.drop).map(({drop, ...m}) => m).sort((a, b) => a.v - b.v || secs(a.t) - secs(b.t));
         out.checked = {batches: checked, of: batches.length, dropped};
       }
-      await col().doc(id).set(out);
+      patch(id, out); await col().doc(id).set(out);
     } catch (e) {
       let msg = e instanceof SyntaxError ? 'The AI\'s answer could not be read. Try again.' : S().errText(e);
-      if (/TOO_LONG/.test(msg)) msg = 'This video is too long for the AI to watch in one go. Upload the match as separate halves instead (up to 4 videos).';
-      try { await col().doc(id).set(Object.assign({}, doc, {status: 'error', error: msg})); } catch (x) {}
+      if (/TOO_LONG/.test(msg)) msg = 'Part of this video is too long for the AI to watch in one go. Try again, or upload the match as separate halves (up to 4 videos).';
+      const bad = Object.assign({}, doc, {status: 'error', error: msg}); patch(id, bad); try { await col().doc(id).set(bad); } catch (x) {}
     }
     running[id] = false;
+  }
+
+  // The keeper check card: what the AI thinks, and buttons to confirm or correct it.
+  function confirmHTML(m) {
+    const g = m.guess || {}, o = g.ours || {}, other = g.other || {};
+    const bits = [o.kit && `<b>Kit:</b> ${esc(o.kit)}`, o.number && `<b>Number:</b> ${esc(o.number)}`, o.goal && o.goal !== 'unclear' && `<b>Defending:</b> the ${esc(o.goal)} goal on screen`, o.how && `<b>How it knows:</b> ${esc(o.how)}`, other.kit && `<b>The other keeper:</b> ${esc(other.kit)}`].filter(Boolean);
+    return `<section class="upcard mrconfirm"><h2>Is this your keeper?</h2>
+      ${bits.length ? `<p>Before watching the whole match, the AI checked the first few minutes. It would follow:</p><ul>${bits.map(b => `<li>${b}</li>`).join('')}</ul>` : '<p>The AI couldn\'t tell which goalkeeper to follow from the first few minutes. Describe your keeper so it follows the right one.</p>'}
+      ${o.seenAt ? `<p><button class="btn ghost sm" id="mrksee" data-t="${esc(o.seenAt)}">▶ See them at ${esc(o.seenAt)}</button></p>` : ''}
+      ${g.sure === false && bits.length ? '<p class="small">The AI wasn\'t sure. Check before you start.</p>' : ''}
+      <div id="mrkownbox" ${bits.length ? 'hidden' : ''}><label class="stack" for="mrkown"><b>Describe your keeper</b><input id="mrkown" maxlength="200" placeholder="e.g. Pink shirt, black shorts, number 1, defends the left goal first"></label></div>
+      <div class="rowf">${bits.length ? '<button class="btn pri" id="mrkok">Yes, analyse the match</button><button class="btn ghost" id="mrkno">No, it\'s the other keeper</button><button class="btn ghost" id="mrkdesc">Describe them myself</button>' : '<button class="btn pri" id="mrkok">Analyse the match</button>'}</div></section>`;
   }
 
   /* ---------- one review ---------- */
@@ -247,6 +282,7 @@
       <span class="mrmeta">${esc([cur.date, cur.keeper, cur.kit].filter(Boolean).join(' · '))}</span></div></section>
       <div class="wrap up mrpage"><p class="mrback"><a href="#matches">← All match analyses</a></p>
       ${busy ? `<section class="upcard"><h2>Analysing…</h2><p id="mrlive">${cur.status === 'uploading' ? 'Saving the videos…' : 'AI is watching the match. This can take a few minutes for long videos. You can leave this page; come back to see the result.'}</p></section>` : ''}
+      ${cur.status === 'confirm' ? confirmHTML(cur) : ''}
       ${cur.status === 'error' ? `<section class="upcard"><h2>That didn't work</h2><p class="bad">${esc(cur.error || 'Something went wrong.')}</p><p><button class="btn pri" id="mrretry">Try again</button></p></section>` : ''}
       <div class="mrtop">${player}
       ${cur.status === 'done' ? `<section class="upcard mrsum"><h2>Summary</h2><p>${esc(cur.summary)}</p>
@@ -291,7 +327,14 @@
       cur.moments.push({v: +(($('#mav') || {}).value || (v ? +(v.dataset.k || 0) + 1 : 1)), t, type: $('#matype').value, result: $('#mares').value, note: $('#manote').value.trim().slice(0, 400)});
       cur.moments.sort((a, b) => a.v - b.v || secs(a.t) - secs(b.t)); save(); review(id);
     };
-    const again = () => { if (cur.status === 'done') delete cur.partial; cur.status = 'analysing'; col().doc(id).set(cur).then(() => { review(id); analyse(id, cur); }); };
+    // Keeper check: confirm, pick the other keeper, or describe them.
+    const kOK = $('#mrkok'), kNo = $('#mrkno'), kDesc = $('#mrkdesc'), kSee = $('#mrksee');
+    const startWith = desc => { cur.keeperOk = desc.slice(0, 300); cur.status = 'analysing'; delete cur.guess; patch(id, cur); const c = cur; col().doc(id).set(c).then(() => { review(id); analyse(id, c); }); };
+    if (kOK) kOK.onclick = () => { const own = ($('#mrkown') || {}).value; startWith((own && own.trim()) || describe(cur.guess) || [cur.kit, cur.side && 'defending the ' + cur.side + ' goal in the first half'].filter(Boolean).join(', ') || 'the goalkeeper described above'); };
+    if (kNo) kNo.onclick = () => { const g = cur.guess || {}, o = (g.other && g.other.kit) || ''; startWith(`NOT the keeper in ${(g.ours && g.ours.kit) || 'the kit the AI first picked'}. It is the other team's goalkeeper${o ? ', in ' + o : ''}${g.ours && g.ours.goal && g.ours.goal !== 'unclear' ? ', defending the opposite goal to the ' + g.ours.goal + ' one at the start' : ''}.`); };
+    if (kDesc) kDesc.onclick = () => { const box = $('#mrkownbox'); box.hidden = false; $('#mrkown').focus(); };
+    if (kSee) kSee.onclick = () => go({v: 1, t: kSee.dataset.t});
+    const again = () => { if (cur.status === 'done') delete cur.partial; cur.status = 'analysing'; patch(id, cur); const c = cur; col().doc(id).set(c).then(() => { review(id); analyse(id, c); }); };
     const re = $('#mrre'); if (re) re.onclick = () => { if (re.dataset.sure !== '1') { re.dataset.sure = '1'; re.textContent = 'Replace the current moments? Click again'; return; } again(); };
     const rt = $('#mrretry'); if (rt) rt.onclick = again;
     const del = $('#mrdel');

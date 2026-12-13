@@ -175,6 +175,7 @@ async function watchOnce(url, note, onText, attempt) {
     }
   }
   text = text.trim();
+  if (!text && url && url.mode === 'prepare') return '';   // only getting uploaded videos ready: no answer expected
   if (!text) throw new Error(finish === 'SAFETY' ? 'The AI would not describe that video.' : 'The AI could not read that video. It only works with public YouTube videos.');
   if (/^NOT_GK\b/.test(text)) throw new Error('That video does not seem to show goalkeeper training.');
   return text;
