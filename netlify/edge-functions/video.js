@@ -80,6 +80,7 @@ Reply with JSON only, exactly this shape:
  "moments": [{"v": 1, "t": "12:34", "type": "save|catch|parry|goal|cross|1v1|distribution|positioning|communication", "result": "good|ok|poor", "note": "...", "sure": true}]}
 EXTRA DETAIL for the stats. Add these fields to a moment when they apply, and leave them out otherwise:
 - Every shot on target the keeper faces (save, catch, parry, goal, or a 1v1 that ends in a shot): "diff": how hard it was for a keeper at this level to stop: "easy" (weak or straight at them), "medium", or "hard" (powerful, well placed, close range or deflected). "from": where it was struck: "6yd" (inside the 6-yard box), "box" (inside the penalty box, central), "wide" (inside the box from a tight angle), or "outside" (outside the box). "to": where it was going in the goal as the SHOOTER sees it: "low-left", "low-mid", "low-right", "mid-left", "mid-mid", "mid-right", "high-left", "high-mid" or "high-right".
+- RATING GOALS: if a goal comes directly from this goalkeeper's own mistake (a missed punch or claim, a spill, a fumble, a bad pass), rate its "diff" by how saveable the situation was BEFORE his mistake (usually "easy" or "medium"), not by how hard the final finish was, and say in the note that it was his error. Only shots on target get "diff": a catch of a through ball, back-pass or loose ball gets no "diff", "from" or "to".
 - parry: "reb": "safe" (pushed wide or out of play) or "danger" (back into the area where an attacker could reach it).
 - cross: "cx": "claimed" (caught), "punched", "missed" (came but didn't get it) or "stayed" (stayed on the line).
 - distribution: "dk": "throw", "pass" (with the feet, from the ground), "goalkick" or "volley" (kick from the hands); "long": true if it travels more than about 35 yards; "done": true if it reaches a teammate, false if it is lost.
@@ -98,7 +99,7 @@ For each clip, watch closely and decide:
 - "type", "result" and a short corrected coaching "note" in plain words.
 - "held": true if, at the end of the action, the keeper is HOLDING the ball (a catch or a claimed cross), false if the ball ends up anywhere else (pushed away, punched, deflected, dropped, in the net). Watch the hands closely; this decides catch vs parry.
 - "what": in a few plain words, exactly what the keeper does with the ball (e.g. "catches it at chest height", "palms it wide", "spills it in front of him").
-- If you can see them clearly, also give: for a shot "diff" (easy|medium|hard) and "to" (low-left … high-right as the shooter sees the goal); for a cross "cx" (claimed|punched|missed|stayed); for distribution "done" (true if it reached a teammate); for a 1v1 "won" (true|false).
+- If you can see them clearly, also give: for a shot "diff" (easy|medium|hard; for a goal caused by the keeper's own mistake, rate how saveable it was before the mistake) and "to" (low-left … high-right as the shooter sees the goal); for a cross "cx" (claimed|punched|missed|stayed); for distribution "done" (true if it reached a teammate); for a 1v1 "won" (true|false).
 Reply with JSON only: {"checks": [{"i": 1, "ours": "yes|no|unsure", "t": "12:34", "type": "save|catch|parry|goal|cross|1v1|distribution|positioning|communication", "result": "good|ok|poor", "held": true, "what": "...", "note": "...", "diff": "medium", "to": "low-left"}]}
 ${note ? `\nAbout the goalkeeper: <<<${note}>>>` : ''}`;
 
