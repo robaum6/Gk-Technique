@@ -312,7 +312,8 @@
   const FROM = {'6yd': 'Inside the 6-yard box', box: 'Inside the box, central', wide: 'Inside the box, tight angle', outside: 'Outside the box'};
   const XG = {easy: 0.1, medium: 0.35, hard: 0.7};   // chance a shot on target goes in, by how hard it was to stop
   const DK = {throw: 'Throws', pass: 'Passes', goalkick: 'Goal kicks', volley: 'Kicks from hand'};
-  const isShot = m => SHOT_T.includes(m.type) || (m.type === '1v1' && (m.diff || m.to));
+  // A catch only counts as a shot when it has shot details (a caught through ball or back-pass isn't a shot on target).
+  const isShot = m => ['save', 'parry', 'goal'].includes(m.type) || ((m.type === 'catch' || m.type === '1v1') && !!(m.diff || m.to || m.from));
   // Keep only known values for the stat details the AI adds to a moment.
   const statFields = m => {
     const o = {};
@@ -381,6 +382,7 @@
   // One extra choice per moment that feeds the stats: shot difficulty, cross outcome, pass completed or 1v1 won.
   function detailSel(x, k) {
     const opt = (pairs, val) => pairs.map(([v, l]) => `<option value="${v}" ${String(val) === v ? 'selected' : ''}>${l}</option>`).join('');
+    if (x.type === 'catch') return `<select data-det="${k}" data-key="diff" aria-label="Was it a shot">${opt([['', 'Not a shot'], ['easy', 'Easy shot'], ['medium', 'Medium shot'], ['hard', 'Hard shot']], x.diff || '')}</select>`;
     if (isShot(x)) return `<select data-det="${k}" data-key="diff" aria-label="How hard the shot was">${opt([['easy', 'Easy shot'], ['medium', 'Medium shot'], ['hard', 'Hard shot']], x.diff || 'medium')}</select>`;
     if (x.type === 'cross') return `<select data-det="${k}" data-key="cx" aria-label="Cross outcome">${opt([['', 'Outcome?'], ['claimed', 'Claimed'], ['punched', 'Punched'], ['missed', 'Missed'], ['stayed', 'Stayed on line']], x.cx || '')}</select>`;
     if (x.type === 'distribution') return `<select data-det="${k}" data-key="done" aria-label="Did it reach a teammate">${opt([['true', 'Completed'], ['false', 'Lost']], typeof x.done === 'boolean' ? x.done : x.result !== 'poor')}</select>`;
@@ -446,7 +448,7 @@
     document.querySelectorAll('[data-res]').forEach(s => s.onchange = () => { cur.moments[+s.dataset.res].result = s.value; s.closest('li').className = 'r-' + s.value; delete cur.moments[+s.dataset.res].chk; const tag = s.closest('li').querySelector('.mrchk'); if (tag) tag.remove(); save(); });
     document.querySelectorAll('[data-type]').forEach(sel => sel.onchange = () => {
       const m = cur.moments[+sel.dataset.type]; m.type = sel.value; delete m.chk;
-      if (SHOT_T.includes(m.type) && !m.diff) m.diff = 'medium';
+      if (['save', 'parry', 'goal'].includes(m.type) && !m.diff) m.diff = 'medium';
       save(); const y = scrollY; review(id); scrollTo(0, y);   // redraw so the stats and the extra choice update
     });
     document.querySelectorAll('[data-det]').forEach(sel => sel.onchange = () => {
@@ -462,7 +464,7 @@
       let t = $('#mat').value.trim(); const v = $('#mrv');
       if (!t && v) t = mmss(v.currentTime);
       if (!/^\d{1,2}(:\d{2}){1,2}$/.test(t)) { $('#mat').focus(); return; }
-      cur.moments.push(Object.assign({v: +(($('#mav') || {}).value || (v ? +(v.dataset.k || 0) + 1 : 1)), t, type: $('#matype').value, result: $('#mares').value, note: $('#manote').value.trim().slice(0, 400)}, SHOT_T.includes($('#matype').value) ? {diff: 'medium'} : {}));
+      cur.moments.push(Object.assign({v: +(($('#mav') || {}).value || (v ? +(v.dataset.k || 0) + 1 : 1)), t, type: $('#matype').value, result: $('#mares').value, note: $('#manote').value.trim().slice(0, 400)}, ['save', 'parry', 'goal'].includes($('#matype').value) ? {diff: 'medium'} : {}));
       cur.moments.sort((a, b) => a.v - b.v || secs(a.t) - secs(b.t)); save(); review(id);
     };
     // Keeper check: confirm, pick the other keeper, or describe them.
