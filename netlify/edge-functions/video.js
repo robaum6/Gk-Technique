@@ -69,6 +69,13 @@ Be honest and specific. Only include what you can actually see; if the keeper is
 Reply with JSON only, exactly this shape:
 {"keeper": "how you recognised them", "summary": "2-3 sentences", "strengths": ["..."], "workOn": ["..."], "topics": ["one or more of: fw (footwork & handling), ss (shot stopping), dv (diving), ov (1v1s), cb (cutbacks), cr (crosses)"],
  "moments": [{"v": 1, "t": "12:34", "type": "save|catch|parry|goal|cross|1v1|distribution|positioning|communication", "result": "good|ok|poor", "note": "...", "sure": true}]}
+EXTRA DETAIL for the stats. Add these fields to a moment when they apply, and leave them out otherwise:
+- Every shot on target the keeper faces (save, catch, parry, goal, or a 1v1 that ends in a shot): "diff": how hard it was for a keeper at this level to stop: "easy" (weak or straight at them), "medium", or "hard" (powerful, well placed, close range or deflected). "from": where it was struck: "6yd" (inside the 6-yard box), "box" (inside the penalty box, central), "wide" (inside the box from a tight angle), or "outside" (outside the box). "to": where it was going in the goal as the SHOOTER sees it: "low-left", "low-mid", "low-right", "mid-left", "mid-mid", "mid-right", "high-left", "high-mid" or "high-right".
+- parry: "reb": "safe" (pushed wide or out of play) or "danger" (back into the area where an attacker could reach it).
+- cross: "cx": "claimed" (caught), "punched", "missed" (came but didn't get it) or "stayed" (stayed on the line).
+- distribution: "dk": "throw", "pass" (with the feet, from the ground), "goalkick" or "volley" (kick from the hands); "long": true if it travels more than about 35 yards; "done": true if it reaches a teammate, false if it is lost.
+- 1v1: "won": true if the keeper stops the attacker scoring, false if not.
+- Any action outside the penalty box (sweeping, clearing a through ball, receiving a back-pass high up): "out": true.
 ${note ? `\nThe coach adds: <<<${note}>>>` : ''}`;
 
 // Second pass: short clips around each logged moment, watched closely, to confirm the keeper and the exact second.
@@ -80,7 +87,8 @@ For each clip, watch closely and decide:
 - "ours": "yes" if the logged action is really by the goalkeeper described below, "no" if it is the other team's goalkeeper or no goalkeeper action happens, "unsure" if you can't tell.
 - "t": the exact second the keeper acts on the ball (save, catch, punch, throw or kick; for a goal, when the shot is struck), as its position in the FULL video (M:SS, or H:MM:SS past an hour). It must be inside that clip's time range.
 - "type", "result" and a short corrected coaching "note" in plain words.
-Reply with JSON only: {"checks": [{"i": 1, "ours": "yes|no|unsure", "t": "12:34", "type": "save|catch|parry|goal|cross|1v1|distribution|positioning|communication", "result": "good|ok|poor", "note": "..."}]}
+- If you can see them clearly, also give: for a shot "diff" (easy|medium|hard) and "to" (low-left … high-right as the shooter sees the goal); for a cross "cx" (claimed|punched|missed|stayed); for distribution "done" (true if it reached a teammate); for a 1v1 "won" (true|false).
+Reply with JSON only: {"checks": [{"i": 1, "ours": "yes|no|unsure", "t": "12:34", "type": "save|catch|parry|goal|cross|1v1|distribution|positioning|communication", "result": "good|ok|poor", "note": "...", "diff": "medium", "to": "low-left"}]}
 ${note ? `\nAbout the goalkeeper: <<<${note}>>>` : ''}`;
 
 // Copy one of the coach's own uploaded videos from Firebase Storage to Google, in pieces, without it passing through the browser again.
