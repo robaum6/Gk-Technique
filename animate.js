@@ -79,6 +79,7 @@
       statics.forEach(b => b.style.opacity = full ? '' : '.35');
       seq.forEach(st => st.arrows.forEach(a => full ? (a.g.style.opacity = '', a.badge && (a.badge.style.opacity = '')) : dim(a, false)));
       highlight(-1); bRst.hidden = full;
+      if (fig._pv3) fig._pv3.clear(full);
     }
     function reset(full) { clearTimeout(timer); timer = null; playing = false; clear(full); bPlay.textContent = '▶ Play'; bPlay.setAttribute('aria-label', 'Play animation'); }
     // Jump straight to the state after step i-1, then animate step i.
@@ -87,6 +88,10 @@
       for (let j = 0; j < i; j++) { cur = j; finish(plan(seq[j])); }
       cur = i; highlight(i);
       const pl = plan(seq[i]);
+      // In 3D view the same step plays in the 3D scene, alongside the (hidden) top-down one.
+      const in3d = fig.classList.contains('pvon') && window.GKPitch && fig.querySelector(':scope > .pvimg');
+      const p3 = in3d ? window.GKPitch.controller(fig).go(i, animate, BASE * 1.25 / speed).catch(() => {}) : null;
+      if (p3) { finish(pl); return p3; }
       if (!animate || reduce) { finish(pl); return Promise.resolve(); }
       return new Promise(done => {
         const t0 = performance.now(), dur = BASE / speed;

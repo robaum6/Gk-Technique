@@ -122,7 +122,7 @@
     set(k.lL.h, p.hL); set(k.lR.h, p.hR); k.lL.s.g.rotation.set(p.kL || 0, 0, 0); k.lR.s.g.rotation.set(p.kR || 0, 0, 0);
     k.lL.b.rotation.set(p.bL || 0, 0, 0); k.lR.b.rotation.set(p.bR || 0, 0, 0);
     set(k.aL.s, p.sL); set(k.aR.s, p.sR); k.aL.f.g.rotation.set(p.fL || 0, 0, 0); k.aR.f.g.rotation.set(p.fR || 0, 0, 0);
-    if (p.root) set(k.root, p.root);
+    set(k.root, p.root || [0, 0, 0]);
     return {p, side};
   }
 
@@ -234,7 +234,7 @@
     const near = (x, y) => players.some(p => Math.hypot(p.x - x, p.y - y) < .4);
     const drawn = [];
     let tags = [];
-    for (const r of m.arrows) {
+    for (const r of m.arrows) { const n0 = S.children.length; try {
       let {x1, y1, x2, y2} = r;
       const L0 = Math.hypot(x2 - x1, y2 - y1) || 1, ux = (x2 - x1) / L0, uy = (y2 - y1) / L0;
       if (near(x1, y1)) { x1 += ux * .55; y1 += uy * .55; }
@@ -294,11 +294,11 @@
         tags.push(best);
         label(S, r.lab, best[0], .32, best[1], {ring: col === '#0b0f17' ? '#ffffff' : col, size: .62});
       }
-    }
+    } finally { r._meshes = S.children.slice(n0); } }   // each line's pieces, so the animation can fade lines not played yet
   }
 
   /* ---- build and photograph the scene ---- */
-  function scene(src) {
+  function scene(src, anim) {
     const m = read(src);
     const A = window.GKapp;
     let v = A && A.diagram ? A.diagram(String(src || 'G'), 'pvfit').view : {W: 24, V: 24, top: -3, cx: 0};
@@ -348,6 +348,7 @@
     }
     // players
     const ORD = 'ABCDEFGH123456789', ordered = m.arrows.slice().sort((a, b) => (a.lab ? ORD.indexOf(a.lab) : 99) - (b.lab ? ORD.indexOf(b.lab) : 99));
+    const actors = [];
     for (const it of people) {
       // Pose and facing come from what the player does in the drill, taken in step order (A, B, C…).
       const lab0 = String(it.a || (it.k === 'K' ? 'GK' : '')).toUpperCase();
@@ -371,6 +372,7 @@
       else if (out && Math.hypot(out.x2 - it.x, out.y2 - it.y) > .5) yaw = tgt(out.x2, out.y2);
       else { const k = keepers.slice().sort((a, b) => Math.hypot(a.x - it.x, a.y - it.y) - Math.hypot(b.x - it.x, b.y - it.y))[0]; yaw = k ? tgt(k.x, k.y) : Math.PI; }
       const kit = it.k === 'K' ? {sh: KITS[m.kit] || KITS.y, pa: '#1f2937', so: KITS[m.kit] || KITS.y, gloves: true, cuff: m.kit === 'k' ? '#ffd23f' : '#1f2937'} : Object.assign({longSleeve: false}, TEAM[it.k]);
+      if (anim) name = it.k === 'K' ? 'set' : 'stand';   // the animation starts everyone in a ready position
       const k = person(kit);
       const {p, side} = pose(k, name);
       const holder = new THREE.Group(); holder.add(k.root); holder.scale.set(side * FIG, FIG, FIG);
@@ -379,7 +381,7 @@
       const box = new THREE.Box3().setFromObject(k.root);
       place.position.y = -box.min.y + (p.lift || 0) * FIG;
       place.updateMatrixWorld(true);
-      if (p.ball) {
+      if (p.ball && !anim) {
         const at = new THREE.Vector3();
         if (p.ball === 'footR') { k.lR.b.getWorldPosition(at); const f = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)); at.addScaledVector(f, name === 'kick' ? .12 : .3); at.y = Math.max(.15, at.y - .05); }
         else if (p.ballHand) { (p.ballHand === 'L' ? k.aL : k.aR).hand.getWorldPosition(at); const o = new THREE.Vector3(...p.ball).applyQuaternion(holder.getWorldQuaternion(new THREE.Quaternion())); o.x *= side; at.add(o.multiplyScalar(FIG)); }
@@ -388,8 +390,9 @@
       }
       const top = new THREE.Box3().setFromObject(place).max.y;
       const lab = it.a || (it.k === 'K' ? 'GK' : '');
-      if (lab) label(S, lab, it.x, top + .42 * FIG, it.y, {bg: it.k === 'K' ? (KITS[m.kit] || KITS.y) : TEAM[it.k].sh, color: it.k === 'K' && 'yoc'.includes(m.kit) || it.k === 'D' ? '#111111' : '#ffffff', ring: '#ffffff', size: .48 * FIG});
+      const tag = !lab ? null : label(S, lab, it.x, top + .42 * FIG, it.y, {bg: it.k === 'K' ? (KITS[m.kit] || KITS.y) : TEAM[it.k].sh, color: it.k === 'K' && 'yoc'.includes(m.kit) || it.k === 'D' ? '#111111' : '#ffffff', ring: '#ffffff', size: .48 * FIG});
       focus.push([it.x, top + 1, it.y]);
+      actors.push({it, k, holder, place, tag, lab: String(lab).toUpperCase(), isK: it.k === 'K', x: it.x, z: it.y, yaw, pose: name, home: {x: it.x, z: it.y, yaw, pose: name}});
     }
     arrows(S, m, people);
     // what the camera must show: the diagram's area on the grass, plus anything standing in it
@@ -402,7 +405,7 @@
     if (z1 - z0 < 8) z1 = z0 + 8;
     v = Object.assign({}, v, {cx: (x0 + x1) / 2, W: (x1 - x0) / 2, top: z0, V: z1});
     for (const [x, z] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1]]) focus.push([x, 0, z]);
-    return {S, sun, focus, v};
+    return {S, sun, focus, v, actors, m, fig: FIG};
   }
 
   function frame(cam, focus, v) {
@@ -422,6 +425,12 @@
     return fits(d, target);
   }
 
+  // trim empty grass above and below, keeping the picture between 3:2 and 2:1
+  function rows(nb) {
+    let y0 = Math.max(0, Math.floor((1 - nb[3]) / 2 * OUT_H - 40)), y1 = Math.min(OUT_H, Math.ceil((1 - nb[1]) / 2 * OUT_H + 40));
+    if (y1 - y0 < OUT_W / 2) { const c = (y0 + y1) / 2; y0 = Math.max(0, Math.round(c - OUT_W / 4)); y1 = Math.min(OUT_H, y0 + OUT_W / 2); y0 = y1 - OUT_W / 2; }
+    return [y0, y1];
+  }
   async function render(src) {
     await load();
     if (!R) {
@@ -434,14 +443,236 @@
     const nb = frame(cam, focus, v) || [-1, -1, 1, 1];
     S.fog = new THREE.Fog('#8fc3e8', cam.position.length() * 2.2, cam.position.length() * 4);
     R.render(S, cam);
-    // trim empty grass above and below, keeping the picture between 3:2 and 2:1
-    let y0 = Math.max(0, Math.floor((1 - nb[3]) / 2 * OUT_H - 40)), y1 = Math.min(OUT_H, Math.ceil((1 - nb[1]) / 2 * OUT_H + 40));
-    if (y1 - y0 < OUT_W / 2) { const c = (y0 + y1) / 2; y0 = Math.max(0, Math.round(c - OUT_W / 4)); y1 = Math.min(OUT_H, y0 + OUT_W / 2); y0 = y1 - OUT_W / 2; }
+    const [y0, y1] = rows(nb);
     const cut = document.createElement('canvas'); cut.width = OUT_W; cut.height = y1 - y0;
     cut.getContext('2d').drawImage(R.domElement, 0, y0, OUT_W, y1 - y0, 0, 0, OUT_W, y1 - y0);
     const url = cut.toDataURL('image/jpeg', .9);
     S.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material && o.material.map) o.material.map.dispose(); });
     return url;
+  }
+
+
+  /* ---- live 3D animation, driven by the diagram's Play / step buttons (animate.js) ----
+     The steps are the same as the top-down animation: lettered lines in order (A, B, C… then 1, 2, 3…),
+     unlettered lines one at a time after them. Balls travel along passes, shots and served balls (served balls
+     arc through the air); runs, dribbles and goalkeeper movements move their player. Poses blend smoothly:
+     a server winds into the kick or pass, a runner strides, and a goalkeeper the ball comes to brings the hands
+     up to catch it, or dives for it when it is wide of them. Lines of steps not played yet are faded. */
+  const ORDER = 'ABCDEFGH123456789';
+  const ACT = {pass: 1, kick: 1, throw: 1, roll: 1, lob: 1, run: 1, punch: 1};
+  let RL = null, liveOwner = null;
+  function steps(m) {
+    const lettered = m.arrows.filter(a => a.lab).sort((a, b) => ORDER.indexOf(a.lab) - ORDER.indexOf(b.lab)), out = [];
+    for (const a of lettered) { const last = out[out.length - 1]; if (last && last.lab === a.lab) last.arrows.push(a); else out.push({lab: a.lab, arrows: [a]}); }
+    for (const a of m.arrows.filter(a => !a.lab)) out.push({lab: '', arrows: [a]});
+    return out;
+  }
+  // A pose as joint angles, with left/right poses turned into the same body (no mirroring), so any two can blend.
+  const JK = ['torso', 'head', 'hL', 'hR', 'sL', 'sR', 'root'], JS = ['kL', 'kR', 'bL', 'bR', 'fL', 'fR', 'lift'];
+  const mir = v => [v[0], -v[1], -v[2]];
+  function J(name, flip) {
+    const base = P[name] ? name : name.replace(/[lr]$/, ''), p = P[base] || P.stand;
+    let m = SIDED[base] && /r$/.test(name) ? !flip : !!flip;
+    const o = {}; for (const k of JK) o[k] = (p[k] || [0, 0, 0]).slice(); for (const k of JS) o[k] = p[k] || 0;
+    if (m) {
+      [o.hL, o.hR] = [mir(o.hR), mir(o.hL)]; [o.sL, o.sR] = [mir(o.sR), mir(o.sL)]; o.torso = mir(o.torso); o.head = mir(o.head); o.root = mir(o.root);
+      [o.kL, o.kR] = [o.kR, o.kL]; [o.bL, o.bR] = [o.bR, o.bL]; [o.fL, o.fR] = [o.fR, o.fL];
+    }
+    return o;
+  }
+  function mix(a, b, w) {
+    if (w <= 0) return a; if (w >= 1) return b;
+    const o = {}; for (const k of JK) o[k] = a[k].map((v, i) => v + (b[k][i] - v) * w); for (const k of JS) o[k] = a[k] + (b[k] - a[k]) * w; return o;
+  }
+  function setJ(k, o) {
+    const r = (g, v) => g.rotation.set(v[0], v[1], v[2]);
+    r(k.torso, o.torso); r(k.head, o.head); r(k.lL.h, o.hL); r(k.lR.h, o.hR); r(k.aL.s, o.sL); r(k.aR.s, o.sR); r(k.root, o.root);
+    k.lL.s.g.rotation.set(o.kL, 0, 0); k.lR.s.g.rotation.set(o.kR, 0, 0); k.lL.b.rotation.set(o.bL, 0, 0); k.lR.b.rotation.set(o.bR, 0, 0);
+    k.aL.f.g.rotation.set(o.fL, 0, 0); k.aR.f.g.rotation.set(o.fR, 0, 0);
+  }
+  const clamp = v => Math.max(0, Math.min(1, v)), smooth = t => t * t * (3 - 2 * t);
+  const turn = (a, b, w) => { let d = ((b - a + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI; return a + d * w; };
+  function controller(fig) {
+    if (fig._pv3) return fig._pv3;
+    const box = fig.querySelector(':scope > .pvimg');
+    let L = null, busy = null, token = 0;
+    async function build() {
+      if (L) return L;
+      if (busy) return busy;
+      busy = (async () => {
+        await load();
+        if (!RL) { RL = new THREE.WebGLRenderer({antialias: true}); RL.shadowMap.enabled = true; RL.shadowMap.type = THREE.PCFSoftShadowMap; RL.domElement.className = 'pvlive'; }
+        const sc = scene(box.dataset.src, true);
+        const cam = new THREE.PerspectiveCamera(32, OUT_W / OUT_H, .1, 800);
+        const nb = frame(cam, sc.focus, sc.v) || [-1, -1, 1, 1], [y0, y1] = rows(nb);
+        cam.setViewOffset(OUT_W, OUT_H, 0, y0, OUT_W, y1 - y0); cam.updateProjectionMatrix();
+        sc.S.fog = new THREE.Fog('#8fc3e8', cam.position.length() * 2.2, cam.position.length() * 4);
+        sc.sun.shadow.mapSize.set(1024, 1024);
+        const ball = new THREE.Group(); sc.S.add(ball);
+        mesh(new THREE.SphereGeometry(.15, 22, 16), M('#ffffff'), ball);
+        const pt = M('#2a2a2a'); for (const v of [[0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]]) { const d = mesh(new THREE.SphereGeometry(.052, 10, 8), pt, ball, v.map(c => c * .118), false); d.scale.set(1, 1, .45); d.lookAt(0, 0, 0); }
+        ball.visible = false;
+        for (const a of sc.actors) { a.home.j = J(a.home.pose); a.holder.scale.set(sc.fig, sc.fig, sc.fig); }
+        for (const r of sc.m.arrows) for (const o of r._meshes || []) { const ms = o.material; if (!ms) continue; o.userData.op = ms.opacity; ms.transparent = true; }
+        L = Object.assign(sc, {cam, h: y1 - y0, ball, seq: steps(sc.m)});
+        return L;
+      })();
+      try { return await busy; } finally { busy = null; }
+    }
+    function mount() {
+      if (liveOwner && liveOwner !== api) liveOwner.clear(true);
+      liveOwner = api;
+      const w = Math.max(320, Math.min(OUT_W, Math.round((box.clientWidth || 600) * Math.min(2, window.devicePixelRatio || 1))));
+      RL.setPixelRatio(1); RL.setSize(w, Math.round(w * L.h / OUT_W), false);
+      if (RL.domElement.parentNode !== box) box.appendChild(RL.domElement);
+      box.classList.add('live');
+    }
+    const draw = () => { if (L && liveOwner === api) RL.render(L.S, L.cam); };
+    const F = () => L.fig;
+    function apply(a) {
+      setJ(a.k, a.j);
+      a.place.rotation.set(0, a.yaw, 0); a.place.position.set(a.x, 0, a.z); a.place.updateMatrixWorld(true);
+      const bx = new THREE.Box3().setFromObject(a.k.root);
+      a.place.position.y = -bx.min.y + a.j.lift * F() + (a.bob || 0); a.place.updateMatrixWorld(true);
+      if (a.tag) a.tag.position.set(a.x, bx.max.y - bx.min.y + a.j.lift * F() + .42 * F(), a.z);
+    }
+    const hands = a => { const p = new THREE.Vector3(), q = new THREE.Vector3(); a.k.aL.hand.getWorldPosition(p); a.k.aR.hand.getWorldPosition(q); return p.add(q).multiplyScalar(.5); };
+    const feet = (a, yaw) => new THREE.Vector3(a.x + Math.sin(yaw) * .42 * F(), .15, a.z + Math.cos(yaw) * .42 * F());
+    let lastBall = null;
+    function putBall(v) {   // move the ball, rolling it the way it travels
+      const b = L.ball;
+      if (lastBall) { const dx = v.x - lastBall.x, dz = v.z - lastBall.z, d = Math.hypot(dx, dz); if (d > 1e-4 && d < 3) b.rotateOnWorldAxis(new THREE.Vector3(dz / d, 0, -dx / d), d / .15); }
+      b.position.copy(v); lastBall = v.clone(); b.visible = true;
+    }
+    function fade(i) {   // lines of steps after i are faded; -1 fades all
+      L.seq.forEach((st, j) => st.arrows.forEach(r => (r._meshes || []).forEach(o => { if (o.material) o.material.opacity = (o.userData.op != null ? o.userData.op : 1) * (j <= i ? 1 : .18); })));
+    }
+    function home() { for (const a of L.actors) { Object.assign(a, a.home); a.j = a.home.j; a.bob = 0; apply(a); } L.ball.visible = false; lastBall = null; }
+    const byWho = w => w ? L.actors.find(a => a.lab === w.toUpperCase()) : null;
+    const nearest = (x, z, r, pred) => { let best = null, d = r; for (const a of L.actors) { if (pred && !pred(a)) continue; const e = Math.hypot(a.x - x, a.z - z); if (e < d) { d = e; best = a; } } return best; };
+    const curve = (x1, z1, cx, cz, x2, z2) => t => [(1 - t) ** 2 * x1 + 2 * (1 - t) * t * cx + t * t * x2, (1 - t) ** 2 * z1 + 2 * (1 - t) * t * cz + t * t * z2];
+    function ctrl(r) {
+      const L0 = Math.hypot(r.x2 - r.x1, r.y2 - r.y1) || 1, nx = -(r.y2 - r.y1) / L0, nz = (r.x2 - r.x1) / L0, b = r.bend != null ? r.bend : r.k === 'h' ? 4 : 0;
+      return [(r.x1 + r.x2) / 2 + nx * b, (r.y1 + r.y2) / 2 + nz * b];
+    }
+    const neutral = a => a.isK ? 'set' : 'stand';
+    // Work out what every line of a step does, from where everyone is now. Returns a function of time 0..1.
+    function plan(st) {
+      const was = new Map(L.actors.map(a => [a, {j: a.j, yaw: a.yaw, x: a.x, z: a.z, pose: a.pose}]));
+      const moves = [], shots = [], ends = new Map(), busy = new Set();
+      for (const r of st.arrows) {
+        const [cx, cz] = ctrl(r);
+        if ('psh'.includes(r.k)) { shots.push({r, cx, cz}); continue; }
+        const a = byWho(r.who) || nearest(r.x1, r.y1, 2.6, r.k === 'g' ? (q => q.isK) : null) || nearest(r.x1, r.y1, 2.6);
+        if (!a) continue;
+        const dx = a.x - r.x1, dz = a.z - r.y1, Q = curve(a.x, a.z, cx + dx, cz + dz, r.x2, r.y2);
+        let len = 0, px = a.x, pz = a.z; for (let k = 1; k <= 20; k++) { const [x, z] = Q(k / 20); len += Math.hypot(x - px, z - pz); px = x; pz = z; }
+        moves.push({a, r, Q, len, run: !(a.isK && r.k === 'g')}); ends.set(a, [r.x2, r.y2]); busy.add(a);
+      }
+      const plans = [];
+      for (const {r, cx, cz} of shots) {
+        const from = byWho(r.who) || nearest(r.x1, r.y1, 2.6);
+        const sx = from ? from.x : r.x1, sz = from ? from.z : r.y1;
+        const Q = curve(sx, sz, cx + (sx - r.x1), cz + (sz - r.y1), r.x2, r.y2), len = Math.hypot(r.x2 - sx, r.y2 - sz);
+        const hmax = r.k === 'h' ? Math.min(4, Math.max(1.2, len * .16)) : 0;
+        let to = null, dbest = 99;
+        for (const a of L.actors) { if (a === from) continue; const e = ends.get(a) || [a.x, a.z], d = Math.hypot(e[0] - r.x2, e[1] - r.y2); if (d < (a.isK ? (r.k === 's' ? 6 : 3.6) : 2.2) && d < dbest) { dbest = d; to = a; } }
+        const pl = {r, from, Q, hmax, to, sx, sz};
+        if (from) { busy.add(from); pl.fromJ = J(from.isK ? ({p: 'roll', s: 'kick', h: 'throw'}[r.k]) : ({p: 'pass', s: 'kick', h: 'kick'}[r.k])); pl.fromPose = from.isK ? ({p: 'roll', s: 'kick', h: 'throw'}[r.k]) : ({p: 'pass', s: 'kick', h: 'kick'}[r.k]); pl.fromYaw = Math.atan2(r.x2 - sx, r.y2 - sz); pl.start = feet(from, pl.fromYaw); if (pl.fromPose === 'throw' || pl.fromPose === 'roll') pl.start.y = pl.fromPose === 'throw' ? 2.1 * F() / 1.3 : .2; }
+        if (to) {
+          busy.add(to);
+          const e = ends.get(to) || [to.x, to.z];
+          pl.toYaw = Math.atan2(sx - e[0], sz - e[1]);
+          if (to.isK) {
+            const rx = r.x2 - e[0], rz = r.y2 - e[1], lx = rx * Math.cos(pl.toYaw) - rz * Math.sin(pl.toYaw), lat = Math.abs(lx), side = lx > 0 ? 'l' : 'r', d = Math.hypot(rx, rz) || 1;
+            pl.toPose = r.k === 'h' ? (lat > 1.8 ? 'div' + side : 'w') : (lat > 1.4 ? 'low' + side : 'bask');
+            const reach = /^(div|low)/.test(pl.toPose) ? Math.max(0, d - .9 * F()) : Math.min(1.2, d * .6);
+            pl.off = [rx / d * reach, rz / d * reach];
+            const save = {x: to.x, z: to.z, yaw: to.yaw, j: to.j};
+            Object.assign(to, {x: e[0] + pl.off[0], z: e[1] + pl.off[1], yaw: pl.toYaw, j: J(pl.toPose)}); apply(to);
+            pl.catchAt = hands(to);
+            Object.assign(to, save); apply(to);
+          } else { pl.toPose = 'stand'; pl.off = [0, 0]; }
+          pl.toJ = J(pl.toPose);
+        }
+        plans.push(pl);
+      }
+      const relax = L.actors.filter(a => !busy.has(a) && ACT[a.pose]);
+      const ease = t => t < .5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
+      return t => {
+        const e = ease(t);
+        for (const a of relax) { const w = smooth(clamp(t / .3)); a.j = mix(was.get(a).j, J(neutral(a)), w); if (t >= 1) a.pose = neutral(a); apply(a); }
+        for (const mv of moves) {
+          const a = mv.a, [x, z] = mv.Q(e), w0 = was.get(a);
+          a.x = x; a.z = z;
+          if (mv.run) {
+            const [x2, z2] = mv.Q(Math.min(1, e + .03)); if (Math.hypot(x2 - x, z2 - z) > 1e-4) a.yaw = turn(a.yaw, Math.atan2(x2 - x, z2 - z), t < .15 ? .35 : 1);
+            const phase = mv.len * e / (1.05 * F() / 1.3) * Math.PI, stride = mix(J('run'), J('run', true), .5 + .5 * Math.sin(phase));
+            const inw = smooth(clamp(t / .12)), outw = smooth(clamp((1 - t) / .14));
+            a.j = mix(t < .5 ? w0.j : J('stand'), stride, t < .5 ? inw : outw); a.bob = .05 * F() * Math.abs(Math.sin(phase)) * Math.min(inw, outw);
+            a.pose = t < 1 ? 'run' : 'stand'; if (t >= 1) { a.j = J('stand'); a.bob = 0; }
+          } else {
+            const phase = mv.len * e / .55 * Math.PI;   // a goalkeeper shuffles: stays set, with small quick steps
+            a.j = mix(w0.j, J('set'), smooth(clamp(t / .2))); a.bob = .03 * F() * Math.abs(Math.sin(phase)) * (t < 1 ? 1 : 0); a.pose = 'set';
+          }
+          apply(a);
+          if (mv.r.k === 'd') putBall(feet(a, a.yaw));
+        }
+        for (const p of plans) {
+          if (p.from) {   // wind into the strike, then follow through
+            const w = smooth(clamp(t / .14)), w0 = was.get(p.from);
+            p.from.j = mix(w0.j, p.fromJ, w); p.from.yaw = turn(w0.yaw, p.fromYaw, w); p.from.pose = p.fromPose; apply(p.from);
+          }
+          const u = clamp((t - .12) / .88), ue = ease(u);
+          if (t < .12) { if (p.start) putBall(p.start); continue; }
+          let [x, z] = p.Q(ue), y = .15 + 4 * p.hmax * ue * (1 - ue);
+          if (p.start && p.start.y > .15) y += (p.start.y - .15) * (1 - ue);
+          if (p.catchAt) { y += (p.catchAt.y - .15) * ue * ue; x += (p.catchAt.x - p.r.x2) * ue * ue; z += (p.catchAt.z - p.r.y2) * ue * ue; }
+          putBall(new THREE.Vector3(x, Math.max(.15, y), z));
+          if (p.to) {
+            const a = p.to, mv = moves.find(m => m.a === a), w = smooth(clamp((u - .42) / .4));
+            if (!mv) { if (!p.base) p.base = [a.x, a.z]; a.x = p.base[0]; a.z = p.base[1]; }
+            const w0 = was.get(a);
+            a.x += p.off[0] * w; a.z += p.off[1] * w;
+            a.yaw = turn(mv ? a.yaw : w0.yaw, p.toYaw, smooth(clamp(u / .4)));
+            a.j = mix(mv ? a.j : w0.j, p.toJ, w); if (w > .5) a.pose = p.toPose; apply(a);
+            if (t >= 1 && p.catchAt) putBall(hands(a));
+          }
+        }
+      };
+    }
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const api = {
+      // Show the state after step i-1, then play step i (or jump straight to its end).
+      async go(i, animate, dur) {
+        const my = ++token;
+        await build(); if (my !== token) return;
+        mount(); home();
+        for (let j = 0; j < i; j++) plan(L.seq[j])(1);
+        fade(i);
+        const f = L.seq[i] ? plan(L.seq[i]) : null;
+        if (!f) { draw(); return; }
+        if (!animate || reduce) { f(1); draw(); return; }
+        await new Promise(done => {
+          const t0 = performance.now();
+          const tick = now => {
+            if (my !== token || liveOwner !== api) return done();
+            const t = Math.min(1, (now - t0) / dur);
+            f(t); draw();
+            if (t < 1) requestAnimationFrame(tick); else done();
+          };
+          requestAnimationFrame(tick);
+        });
+      },
+      // Back to the still picture (full) or to the start of the animation, lines faded, ready to play.
+      clear(full) {
+        token++;
+        if (full) { box.classList.remove('live'); if (RL && RL.domElement.parentNode === box) RL.domElement.remove(); if (liveOwner === api) liveOwner = null; return; }
+        if (L && liveOwner === api) { home(); fade(-1); draw(); }
+      }
+    };
+    fig._pv3 = api;
+    return api;
   }
 
   /* queue: render one picture at a time, remember each */
@@ -479,6 +710,8 @@
         const on = b.dataset.v === 'pv'; host.classList.toggle('pvon', on);
         bar.querySelectorAll('.pvb').forEach(x => x.setAttribute('aria-pressed', x === b));
         if (on && box && !box.dataset.st) fill(box);
+        const rst = host.querySelector('.animbar .rst'); if (rst) rst.onclick && rst.onclick();
+        if (host._pv3) host._pv3.clear(true);
       });
     });
     document.querySelectorAll('.pvon > .pvimg:not([data-st])').forEach(fill);
@@ -486,5 +719,5 @@
   const start = () => { new MutationObserver(() => requestAnimationFrame(scan)).observe(document.body, {childList: true, subtree: true}); scan(); };
   if (document.body) start(); else addEventListener('DOMContentLoaded', start);
 
-  window.GKPitch = {render: picture, wrap, has, read, KITS, KIT_NAMES, POSES, SIDED};
+  window.GKPitch = {render: picture, wrap, has, read, controller, KITS, KIT_NAMES, POSES, SIDED};
 })();
