@@ -126,7 +126,7 @@ function landing() {
    <h1>Design a session</h1>
    <p>Build a session right here: the warm-up, technical progressions with diagrams, and the in-goal block. Drafts save automatically and only you can see them until you publish.</p>
    <section class="upcard"><h2>Start something new</h2>
-    <div class="row"><a class="btn pri" href="#design-new">Blank session</a>${st.hasClaude && st.me ? '<button class="btn" id="dzfileopen" aria-expanded="false" aria-controls="dzfile">From photos or files</button>' : ''}${window.GKVideo && st.me ? '<button class="btn" id="dzvidopen" aria-expanded="false" aria-controls="dzvid">From a video</button>' : ''}</div>
+    <div class="row"><a class="btn pri" href="#design-new">Blank session</a>${st.hasClaude && st.me ? '<button class="btn" id="dzfileopen" aria-expanded="false" aria-controls="dzfile">From photos or files</button>' : ''}${window.GKVideo && st.me ? '<button class="btn" id="dzvidopen" aria-expanded="false" aria-controls="dzvid">From a video</button>' : ''}</div>${(st.hasClaude || window.GKVideo) && st.me ? pvBox() : ''}
     ${st.hasClaude && st.me ? `<div class="dzvid" id="dzfile" hidden><p class="small">Add photos or PDFs of a session plan: printed sheets, handwritten notes, whiteboard drawings or screenshots. Up to 6 pages in all, in order. AI reads them and drafts the session with diagrams for you to check and edit.</p>
      <label class="btn ghost dzpick">Choose photos or files<input id="dzfiles" type="file" accept="image/*,application/pdf" multiple hidden></label>
      <ul class="dzflist" id="dzflist"></ul>
@@ -178,7 +178,7 @@ function landing() {
     try {
       const out = await S().draftFromFiles(picked, {notes: $('#dzfnote').value.trim()}, t => { st3.textContent = t; });
       if (!location.hash.startsWith('#design')) return;
-      const f = fromStore(out); if (!f.author) f.author = savedName();
+      const f = withPV(fromStore(out)); if (!f.author) f.author = savedName();
       picked = [];
       startEdit(f, null, null);
       await saveDraft();
@@ -287,7 +287,7 @@ function landing() {
     try {
       const out = await S().draftFromNotes('Notes written from a video' + (url ? ' (' + url + ')' : '') + ' and checked by the coach:\n' + notes + (note ? '\n\nThe coach also asks: ' + note : ''), null, {video: true});
       if (!location.hash.startsWith('#design')) return;
-      const f = fromStore(out); if (!f.author) f.author = savedName();
+      const f = withPV(fromStore(out)); if (!f.author) f.author = savedName();
       startEdit(f, null, null);
       await saveDraft();
       const s3 = $('#dzaist'); if (s3) s3.textContent = 'Built from the video. Check everything below, especially the diagrams.';
@@ -394,6 +394,15 @@ function blockHTML(b, path, i, isGame, kind) {
       : `<label class="btn ghost sm">+ Add a video clip<input type="file" accept="video/*" class="dzvidin" data-vp="${path}" hidden></label><span class="small">5 seconds to 3 minutes, up to 250 MB.</span>`}<span class="status" data-vst="${path}" role="status"></span></div></div></div>
   </div>`;
 }
+// AI drafts can draw every diagram in the 3D pitch view too. The coach's choice is remembered on this device.
+const pvPref = () => { try { return localStorage.getItem('gkPV3') !== '0'; } catch (e) { return true; } };
+const pvBox = () => window.GKPitch ? `<label class="pvchk"><input type="checkbox" class="dzpv3" ${pvPref() ? 'checked' : ''}> Draw the diagrams in 3D pitch view <span class="small">(you can switch it off per diagram)</span></label>` : '';
+function withPV(x) {
+  if (!x || !window.GKPitch || !pvPref()) return x;
+  for (const b of [...((x.tech && x.tech.progs) || []), x.game, x.end]) if (b && b.dg && b.dg !== 'G' && !window.GKPitch.has(b.dg)) b.dg = 'PV;' + b.dg;
+  return x;
+}
+document.addEventListener('change', e => { if (!e.target.classList || !e.target.classList.contains('dzpv3')) return; try { localStorage.setItem('gkPV3', e.target.checked ? '1' : '0'); } catch (er) {} document.querySelectorAll('.dzpv3').forEach(c => { c.checked = e.target.checked; }); });
 function editor() {
   const s = D.s, st = S();
   const pv = D.tab === 'preview';
@@ -402,7 +411,7 @@ function editor() {
    <div class="tabs" role="tablist"><button role="tab" aria-selected="${!pv}" data-tab="build">Build</button><button role="tab" aria-selected="${pv}" data-tab="preview">Preview</button></div></div>
    ${pv ? `<div id="dzprev">${A.sheetHTML(Object.assign({}, previewObj(), {id: 'preview', n: ''}), true)}</div>` : `
 
-   ${st.hasClaude ? `<section class="upcard ai"><h2>Help me write it</h2><p class="small">${hasContent() ? 'Tell AI what to change, add or tidy up. It edits the session below.' : 'Describe the session in your own words: drills, servers, distances, sequence. AI fills in the form and draws the diagrams. You can change anything afterwards.'}</p><textarea id="dzai" rows="3" placeholder="${hasContent() ? 'e.g. Add a third progression where S2 plays a live 1v1. Tidy the coaching points.' : 'e.g. Block saves for U12s. GK in a 4-yard mini goal, S1 and S2 6 yards out pass across and shoot. Then a 1v1 from the top of the box. End with a game of GK wars.'}"></textarea><div class="row"><button class="btn" id="dzaigo">${hasContent() ? 'Ask AI to change it' : 'Draft it for me'}</button><span class="status" id="dzaist" role="status"></span></div></section>` : ''}
+   ${st.hasClaude ? `<section class="upcard ai"><h2>Help me write it</h2><p class="small">${hasContent() ? 'Tell AI what to change, add or tidy up. It edits the session below.' : 'Describe the session in your own words: drills, servers, distances, sequence. AI fills in the form and draws the diagrams. You can change anything afterwards.'}</p><textarea id="dzai" rows="3" placeholder="${hasContent() ? 'e.g. Add a third progression where S2 plays a live 1v1. Tidy the coaching points.' : 'e.g. Block saves for U12s. GK in a 4-yard mini goal, S1 and S2 6 yards out pass across and shoot. Then a 1v1 from the top of the box. End with a game of GK wars.'}"></textarea><div class="row"><button class="btn" id="dzaigo">${hasContent() ? 'Ask AI to change it' : 'Draft it for me'}</button><span class="status" id="dzaist" role="status"></span></div>${pvBox()}</section>` : ''}
    <section class="upcard"><h2>Basics</h2><div class="ugrid">
     <label class="wide">Coach's name<input data-p="author" value="${esc(s.author || '')}" maxlength="80" placeholder="Your name, shown on the session as Designed by" autocomplete="name"></label>
     <label class="wide">Title<input data-p="title" value="${esc(s.title)}" maxlength="120" placeholder="e.g. Block saves and recovery"></label>
@@ -540,7 +549,7 @@ function bindEditor() {
     try {
       const keep = {topic: D.s.topic, level: D.s.level, fmt: D.s.fmt};
       const out = await S().draftFromNotes(notes, hasContent() ? previewObj() : null);
-      D.s = fromStore(out);
+      D.s = withPV(fromStore(out));
       if (keep.topic) D.s.topic = keep.topic;
       if (keep.level) D.s.level = keep.level;
       D.s.fmt = keep.fmt || D.s.fmt || '';
