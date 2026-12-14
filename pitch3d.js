@@ -136,7 +136,7 @@
     const pos = [], idx = [];
     for (let i = 0; i < pts.length; i++) {
       const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)], dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz) || 1, nx = -dz / L * w / 2, nz = dx / L * w / 2;
-      pos.push(pts[i][0] + nx, y, pts[i][1] + nz, pts[i][0] - nx, y, pts[i][1] - nz);
+      const yy = pts[i][2] != null ? pts[i][2] : y; pos.push(pts[i][0] + nx, yy, pts[i][1] + nz, pts[i][0] - nx, yy, pts[i][1] - nz);
       if (i) { const j = 2 * i; idx.push(j - 2, j, j - 1, j - 1, j, j + 1); }
     }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
@@ -245,8 +245,17 @@
       const Q = t => [(1 - t) ** 2 * x1 + 2 * (1 - t) * t * cx + t * t * x2, (1 - t) ** 2 * y1 + 2 * (1 - t) * t * cy + t * t * y2];
       const L = Math.hypot(x2 - x1, y2 - y1), N = Math.max(12, Math.ceil(L * 3));
       const pts = []; for (let i = 0; i <= N; i++) { const t = i / N; let [px, py] = Q(t); if (r.k === 'd' && t < .9) { const off = Math.sin(t * L * 2.4) * .3; px += nx * off; py += ny * off; } pts.push([px, py]); }
-      const head = .62, w = {p: .2, s: .26, h: .19, r: .15, g: .22, d: .15}[r.k], col = ARW[r.k];
+      const head = .62, w = {p: .2, s: .26, h: .24, r: .17, g: .22, d: .15}[r.k], col = ARW[r.k];
       const [ex, ey] = pts[pts.length - 1], [bx, by] = Q(1 - Math.min(.3, head / Math.max(L, .1))), dl = Math.hypot(ex - bx, ey - by) || 1, dir = [(ex - bx) / dl, (ey - by) / dl];
+      if (r.k === 'h') {   // crosses, bubble balls and throws travel through the air: an arc, with its shadow on the grass
+        const hmax = Math.min(4, Math.max(1.2, L * .16)), air = pts.map(([px, py], i) => { const t = i / N; return [px, py, .05 + 4 * hmax * t * (1 - t)]; });
+        const cutN = Math.max(2, air.length - Math.ceil(N * Math.min(.25, head / Math.max(L, .1)))), body = air.slice(0, cutN);
+        flat(S, pts.slice(0, cutN), w * .9, '#0b1320', .006, .22);
+        flat(S, body, w, '#5cc8f5', 0, 1);
+        tri(S, [ex + dir[0] * .06, ey + dir[1] * .06], dir, head + .1, head * .95 + .1, HALO.h, .009); tri(S, [ex, ey], dir, head, head * .82, col, .013);
+        if (r.lab) { const [qx, qy] = Q(.5); tags.push([qx, qy]); label(S, r.lab, qx, hmax + .5, qy, {ring: col, size: .62}); }
+        continue;
+      }
       // shorten the line under the arrow head
       let acc = 0; const body = [pts[pts.length - 1]]; for (let i = pts.length - 2; i >= 0; i--) { acc += Math.hypot(pts[i][0] - pts[i + 1][0], pts[i][1] - pts[i + 1][1]); body.unshift(pts[i]); }
       const cut = []; acc = 0; for (let i = pts.length - 1; i > 0; i--) { acc += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); if (acc >= head * .8) { cut.push(...pts.slice(0, i)); break; } }
@@ -299,6 +308,7 @@
     sun.position.set(cxw - span * .35, span * 1.1, midZ + span * .5); sun.target.position.set(cxw, 0, midZ);
     sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -.0005;
     Object.assign(sun.shadow.camera, {left: -span * .9, right: span * .9, top: span * .9, bottom: -span * .9, near: 1, far: span * 4}); sun.shadow.radius = 3;
+    const focus = [];
     const grass = stripes(); grass.repeat.set(1, 400 / 6);
     const ground = mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshLambertMaterial({map: grass}), S, [0, 0, 0], false);
     ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true;
@@ -315,13 +325,12 @@
         for (let d = 0; d < L; d += .55) { const t0 = d / L, t1 = Math.min(1, (d + .3) / L); flat(S, [[it.x + (it.x2 - it.x) * t0, it.y + (it.y2 - it.y) * t0], [it.x + (it.x2 - it.x) * t1, it.y + (it.y2 - it.y) * t1]], .1, '#ffffff', .008, .85); }
       }
     }
-    if (m.full) goal(S, 0, 100, 180, 8, 8 / 3, 2);
+    if (m.full) { goal(S, 0, 100, 180, 8, 8 / 3, 2); focus.push([-4, 3, 102.5], [4, 3, 102.5]); }
     const people = m.items.filter(it => 'KSAD'.includes(it.k));
     { const xs = m.items.map(i => i.x).concat(m.arrows.flatMap(a => [a.x1, a.x2])), zs = m.items.map(i => i.y).concat(m.arrows.flatMap(a => [a.y1, a.y2]));
       const span = xs.length ? Math.max(Math.max(...xs) - Math.min(...xs), (Math.max(...zs) - Math.min(...zs)) * 1.5) : 20;
-      FIG = 1.3 * Math.max(1, Math.min(1.6, span / 26)); }   // wider drills get slightly bigger figures so they still read
+      FIG = 1.3 * Math.max(1, Math.min(span > 60 ? 2.6 : 1.6, span / 26)); }   // wider drills get slightly bigger figures so they still read
     const keepers = people.filter(p => p.k === 'K');
-    const focus = [];
     for (const it of m.items) {
       switch (it.k) {
         case 'G': goal(S, it.x, it.y, +it.a || 0, 8, 8 / 3, 2); focus.push([it.x - 4, 3.2, it.y - 2], [it.x + 4, 3.2, it.y - 2]); break;
@@ -383,7 +392,7 @@
   }
 
   function frame(cam, focus, v) {
-    const ELEV = .62, aspect = OUT_W / OUT_H, cxw = v.cx || 0;
+    const ELEV = v.V - v.top > 45 ? 1.0 : .62, aspect = OUT_W / OUT_H, cxw = v.cx || 0;
     const target = new THREE.Vector3(cxw, 0, (v.top + v.V) / 2), dir = new THREE.Vector3(0, Math.sin(ELEV), Math.cos(ELEV));
     const pts = focus.map(p => new THREE.Vector3(p[0], p[1], p[2]));
     const fits = (d, tg) => { cam.position.copy(tg).addScaledVector(dir, d); cam.lookAt(tg); cam.updateMatrixWorld(); cam.updateProjectionMatrix(); let b = [1, 1, -1, -1]; for (const p of pts) { const q = p.clone().project(cam); if (q.z > 1) return null; b = [Math.min(b[0], q.x), Math.min(b[1], q.y), Math.max(b[2], q.x), Math.max(b[3], q.y)]; } return b; };
