@@ -8,7 +8,7 @@
   const KITS = {y: '#f2c230', g: '#2f9e44', o: '#f97316', p: '#ec4899', k: '#1f2937', u: '#7c3aed', c: '#06b6d4'};
   const KIT_NAMES = {y: 'Yellow', g: 'Green', o: 'Orange', p: 'Pink', k: 'Black', u: 'Purple', c: 'Sky blue'};
   const TEAM = {S: {sh: '#1f4fd1', pa: '#13245e', so: '#1f4fd1'}, A: {sh: '#d62828', pa: '#ffffff', so: '#d62828'}, D: {sh: '#f4f4f4', pa: '#1f2937', so: '#f4f4f4'}};
-  const POSES = {set: 'Set position', stand: 'Standing', run: 'Running', w: 'W catch (high)', bask: 'Basket catch', low: 'Low dive', div: 'Extension dive', punch: 'Punch', kick: 'Kick / strike', pass: 'Pass (side foot)', lob: 'Underarm serve', throw: 'Overarm throw', roll: 'Roll out'};
+  const POSES = {set: 'Set position', stand: 'Standing', run: 'Running', w: 'W catch (high)', bask: 'Basket catch', low: 'Low dive', div: 'Extension dive', punch: 'Punch', kick: 'Kick / strike', spread: 'Spread / star block (1v1)', kneel: 'K-barrier / kneeling', pass: 'Pass (side foot)', lob: 'Underarm serve', throw: 'Overarm throw', roll: 'Roll out'};
   const SIDED = {low: 1, div: 1};
   const ARW = {p: '#0b0f17', s: '#ff2e43', h: '#7fd8ff', r: '#ffffff', g: '#ffe14d', d: '#ffffff'};
   const HALO = {p: '#ffffff', s: '#0b1320', h: '#0b1320', r: '#0b1320', g: '#0b1320', d: '#0b1320'};
@@ -113,6 +113,8 @@
     pass: {torso: [.08, .2, 0], head: [.1, 0, 0], hL: [-.05, 0, .08], hR: [-.55, -1.1, -.1], kL: .35, kR: .35, sL: [-.2, 0, .75], sR: [.25, 0, -.6], fL: -.4, fR: -.4, ball: 'footR'},
     throw: {torso: [-.12, .45, 0], head: [.05, -.35, 0], hL: [-.55, 0, .05], hR: [.35, 0, -.05], kL: .45, kR: .2, sL: [-1.3, 0, .2], sR: [-2.9, 0, -.25], fL: -.3, fR: -1.2, ball: [0, .05, -.05], ballHand: 'R'},
     lob: {torso: [.18, .1, 0], head: [-.25, 0, 0], hL: [-.4, 0, .05], hR: [.3, 0, -.05], kL: .4, kR: .3, bR: .2, sL: [-.35, 0, .3], sR: [-1.25, 0, -.12], fL: -.5, fR: -.25, ball: [0, -.04, .08], ballHand: 'R'},
+    spread: {torso: [.3, 0, 0], head: [-.35, 0, 0], hL: [-.25, 0, .8], hR: [-.25, 0, -.8], kL: .55, kR: .55, bL: -.3, bR: -.3, sL: [-.5, 0, 1.15], sR: [-.5, 0, -1.15], fL: -.25, fR: -.25},
+    kneel: {torso: [.55, 0, 0], head: [-.5, 0, 0], hL: [-1.25, 0, .12], hR: [-.05, 0, -.18], kL: 1.35, kR: 1.55, bL: -.3, bR: .6, sL: [-.55, 0, .12], sR: [-.55, 0, -.12], fL: -.55, fR: -.55, ball: [0, .02, .14]},
     roll: {torso: [.85, .1, 0], head: [-.7, 0, 0], hL: [-1.1, 0, .06], hR: [.2, 0, -.06], kL: 1.5, kR: 1.2, bR: .5, sL: [-.45, 0, .2], sR: [-.15, 0, -.1], fL: -.15, fR: -.1, ball: [0, 0, .04], ballHand: 'R'}
   };
   function pose(k, name) {
@@ -465,6 +467,15 @@
     const lettered = m.arrows.filter(a => a.lab).sort((a, b) => ORDER.indexOf(a.lab) - ORDER.indexOf(b.lab)), out = [];
     for (const a of lettered) { const last = out[out.length - 1]; if (last && last.lab === a.lab) last.arrows.push(a); else out.push({lab: a.lab, arrows: [a]}); }
     for (const a of m.arrows.filter(a => !a.lab)) out.push({lab: '', arrows: [a]});
+    // A line with no letter that leads straight into a lettered line belongs to that step ("S3 dribbles in and shoots":
+    // the dribble ends where the shot starts). Its own place in the list is kept but left empty, so the step count
+    // matches the top-down animation.
+    for (const u of out.filter(x => !x.lab && x.arrows.length)) {
+      const a = u.arrows[0]; if (!'drg'.includes(a.k)) continue;
+      const st = out.find(x => x.lab && x.arrows.some(b => 'psh'.includes(b.k) && Math.hypot(b.x1 - a.x2, b.y1 - a.y2) < 1.2));
+      if (st) { st.arrows.unshift(a); u.arrows = []; u.merged = st.lab; }
+    }
+    out.forEach((x, i) => x.i = i);
     return out;
   }
   // A pose as joint angles, with left/right poses turned into the same body (no mirroring), so any two can blend.
@@ -492,10 +503,96 @@
   }
   const clamp = v => Math.max(0, Math.min(1, v)), smooth = t => t * t * (3 - 2 * t);
   const turn = (a, b, w) => { let d = ((b - a + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI; return a + d * w; };
+  /* What the step text says each player does. The text of a step is split into clauses by who they are about
+     ("S1 shoots low, GK dives" → S1: "shoots low", GK: "dives"), and the words in a player's clause pick their pose. */
+  /* What the step text says each player does. Each step is split into short clauses ("S1 shoots low, GK dives";
+     "then rolls the ball to S3"); a clause belongs to the player it starts with, or to the player before it when it
+     starts with no one ("…, then rolls it out" is still the goalkeeper). "for the GK to claim" and "for a smother"
+     belong to the goalkeeper. The words in a player's clauses pick their pose. */
+  function mentions(actors) {
+    const kinds = {}; for (const a of actors) kinds[a.it.k] = (kinds[a.it.k] || 0) + 1;
+    return actors.map(a => {
+      const w = [];
+      if (a.lab && a.lab.length > 1) w.push(a.lab.replace(/[^A-Z0-9]/g, ''));
+      if (a.isK && kinds.K === 1) w.push('GK', 'GKs', 'goalkeeper', 'Goalkeeper', 'keeper', 'Keeper');
+      if (a.it.k === 'S' && kinds.S === 1) w.push('server', 'Server');
+      if (a.it.k === 'A' && kinds.A === 1) w.push('attacker', 'Attacker');
+      if (a.it.k === 'D' && kinds.D === 1) w.push('defender', 'Defender');
+      return {a, re: w.length ? new RegExp('(^|[^A-Za-z0-9])(' + w.join('|') + ')(?![A-Za-z0-9])') : null};
+    }).filter(x => x.re);
+  }
+  function said(text, actors) {
+    const out = new Map(), M = mentions(actors), keepers = actors.filter(a => a.isK);
+    const add = (a, t) => { for (const b of actors) if (b === a || (a.lab && b.lab === a.lab)) out.set(b, (out.get(b) || '') + ' ' + t); };
+    let prev = null;
+    for (const part of String(text || '').split(/[.;!?]|,|\s(?:then|and then|while|before|after|as)\s/i)) {
+      const t = part.trim(); if (!t) continue;
+      let first = null, at = 1e9;
+      for (const {a, re} of M) { const m = re.exec(t); if (m && m.index < at) { at = m.index; first = a; } }
+      const cond = /^(if|once|when|as|until) (the )?(\w+) /i.exec(t), cA = cond && M.find(x => x.re.test(' ' + cond[3] + ' '));
+      if (cA) { add(cA.a, t); prev = cA.a; continue; }   // "If the GK claims, ...": the condition is the goalkeeper's
+      const before = t.slice(0, at + 1);
+      const lead = first && at <= 12 && !/^(if|once|when|as)\b/i.test(before.trim()) && !/\b(to|for|into|from|at|with|towards?|onto|past|behind|between|around|of|by)\s+(the\s+)?.?$/i.test(before) ? first : null;
+      const who = lead || prev || null;
+      if (who) add(who, t);
+      if (lead) for (const {a, re} of M) { if (a === lead) continue; const m = re.exec(t); if (m && m.index > at && /^[^A-Za-z0-9]*[A-Za-z0-9]*\s*(,|and|&|or)\s*(the\s+)?$/.test(t.slice(at, m.index + 1).replace(/^\S+/, ''))) add(a, t); }
+      // "for the GK to claim", "for GK2 to save": the verb after belongs to that player
+      for (const {a, re} of M) { const m = new RegExp('(?:for |so |that )(the )?' + re.source.replace(/^\(\^\|\[\^A-Za-z0-9\]\)/, '') + ' (?:to|can|will|must|should|then) (\\w+( \\w+)?)').exec(t); if (m) add(a, m[m.length - 2]); }
+      // "for a smother / for a low dive / for a bubble": what the goalkeeper does
+      const fa = /for an? ((?:low |high |\w+ )?(?:dive|smother|scoop|catch|save|block|claim|punch|tip|parry|w catch|basket catch|collapse dive|extension dive))/i.exec(t);
+      if (fa && keepers.length === 1) add(keepers[0], fa[1]);
+      if (lead) prev = lead;
+    }
+    return out;
+  }
+  // how a goalkeeper deals with a ball coming to them
+  function saveCue(t) {
+    t = ' ' + (t || '').toLowerCase() + ' ';
+    if (/punch/.test(t)) return 'punch';
+    if (/smother|spread|star ?jump|starfish|x[- ]?save|blocks?\b|block save|makes? (him|her|them)self big/.test(t)) return 'spread';
+    if (/k[- ]?barrier|kneel|long barrier|knee down/.test(t)) return 'kneel';
+    if (/extension|extends?|full stretch|power dive|top corner|high dive/.test(t)) return 'div';
+    if (/collapse|low dive|dives?\b|diving|bottom corner/.test(t)) return 'low';
+    if (/\bw\b|w[- ]?(catch|shape)|contour|high catch|above (the |his |her |their )?head|catch(es)? (it )?high/.test(t)) return 'w';
+    if (/basket|scoop|chest|cradle|stomach|at the body/.test(t)) return 'bask';
+    if (/tips?\b|parr|deflect/.test(t)) return 'tip';
+    if (/catch|claims?|collect|gather|saves?\b|holds?\b|secures?/.test(t)) return 'auto';
+    if (/\bsets?\b|set position|ready/.test(t)) return 'set';
+    return null;
+  }
+  // how a player plays the ball: the kind of line first (a shot is always struck), then their words
+  function playCue(t, isK, kind) {
+    t = ' ' + (t || '').toLowerCase().replace(/\bfor an? (\w+[- ]?){1,3}/g, ' ') + ' ';
+    const first = re => { const m = re.exec(t); return m ? m.index : 1e9; };
+    const at = {
+      over: first(/overarm|javelin|sling/), throw: first(/\bthrows?\b|thrown|throwing/), lob: first(/underarm|by hand|hand[- ]?serve|tosses|toss\b|lobs?\b/),
+      roll: first(/\b(rolls?|bowls?)\b/), kick: first(/volley|kicks?\b|punt|shoots?|shot|strikes?|drives?\b|chips?|cross|bubble|curl|finish|fires?|goal kick|half[- ]?volley|clears?|pings?/),
+      pass: first(/pass|plays?\b|lays?\b|feeds?|squares?|slides?|switch|distribut|touch/)
+    };
+    const by = Object.entries(at).filter(e => e[1] < 1e9).sort((x, y) => x[1] - y[1]).map(e => e[0]);
+    if (kind === 's') return isK && by[0] === 'throw' ? 'throw' : 'kick';
+    const w = by[0];
+    if (kind === 'h') return w === 'over' || (isK && w === 'throw') ? 'throw' : w === 'lob' || w === 'throw' ? 'lob' : 'kick';
+    if (w === 'over' || (isK && w === 'throw')) return 'throw';
+    if (w === 'lob' || w === 'throw') return 'lob';
+    if (w === 'roll') return 'roll';
+    if (w === 'pass' || w === 'kick') return 'pass';
+    return isK ? 'roll' : 'pass';
+  }
+
   function controller(fig) {
     if (fig._pv3) return fig._pv3;
     const box = fig.querySelector(':scope > .pvimg');
     let L = null, busy = null, token = 0;
+    // the steps written beside this diagram (session page or the designer), by their letter
+    function stepTexts() {
+      const host = fig.closest('.prog, .dzblock'), m = new Map(), all = [];
+      if (!host) return {m, all: '', lines: []};
+      host.querySelectorAll('ol.steps li').forEach(li => { const l = ((li.querySelector('.lbl') || {}).textContent || '').trim(); const t = li.textContent.replace(l, '').trim(); all.push(t); if (l) m.set(l, (m.get(l) || '') + ' ' + t); });
+      host.querySelectorAll('.dzstep:not(.cp1)').forEach(d => { const l = ((d.querySelector('select') || {}).value || '').trim(), t = ((d.querySelector('input') || {}).value || '').trim(); all.push(t); if (l) m.set(l, (m.get(l) || '') + ' ' + t); });
+      const setup = host.querySelector('.setup, textarea[data-p$=".setup"]');
+      return {m, all: all.join(' '), lines: all.filter(Boolean), setup: setup ? (setup.value || setup.textContent || '') : ''};
+    }
     async function build() {
       if (L) return L;
       if (busy) return busy;
@@ -508,13 +605,15 @@
         cam.setViewOffset(OUT_W, OUT_H, 0, y0, OUT_W, y1 - y0); cam.updateProjectionMatrix();
         sc.S.fog = new THREE.Fog('#8fc3e8', cam.position.length() * 2.2, cam.position.length() * 4);
         sc.sun.shadow.mapSize.set(1024, 1024);
-        const ball = new THREE.Group(); sc.S.add(ball);
-        mesh(new THREE.SphereGeometry(.15, 22, 16), M('#ffffff'), ball);
-        const pt = M('#2a2a2a'); for (const v of [[0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]]) { const d = mesh(new THREE.SphereGeometry(.052, 10, 8), pt, ball, v.map(c => c * .118), false); d.scale.set(1, 1, .45); d.lookAt(0, 0, 0); }
-        ball.visible = false;
+        const balls = [0, 1, 2, 3].map(() => {   // one ball per line of play in a step ("S3 or S4" plays two at once)
+          const ball = new THREE.Group(); sc.S.add(ball);
+          mesh(new THREE.SphereGeometry(.15, 22, 16), M('#ffffff'), ball);
+          const pt = M('#2a2a2a'); for (const v of [[0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]]) { const d = mesh(new THREE.SphereGeometry(.052, 10, 8), pt, ball, v.map(c => c * .118), false); d.scale.set(1, 1, .45); d.lookAt(0, 0, 0); }
+          ball.visible = false; ball.userData.last = null; return ball;
+        });
         for (const a of sc.actors) { a.home.j = J(a.home.pose); a.holder.scale.set(sc.fig, sc.fig, sc.fig); }
         for (const r of sc.m.arrows) for (const o of r._meshes || []) { const ms = o.material; if (!ms) continue; o.userData.op = ms.opacity; ms.transparent = true; }
-        L = Object.assign(sc, {cam, h: y1 - y0, ball, seq: steps(sc.m)});
+        L = Object.assign(sc, {cam, h: y1 - y0, balls, seq: steps(sc.m), owner: null});
         return L;
       })();
       try { return await busy; } finally { busy = null; }
@@ -538,16 +637,21 @@
     }
     const hands = a => { const p = new THREE.Vector3(), q = new THREE.Vector3(); a.k.aL.hand.getWorldPosition(p); a.k.aR.hand.getWorldPosition(q); return p.add(q).multiplyScalar(.5); };
     const feet = (a, yaw) => new THREE.Vector3(a.x + Math.sin(yaw) * .42 * F(), .15, a.z + Math.cos(yaw) * .42 * F());
-    let lastBall = null;
-    function putBall(v) {   // move the ball, rolling it the way it travels
-      const b = L.ball;
-      if (lastBall) { const dx = v.x - lastBall.x, dz = v.z - lastBall.z, d = Math.hypot(dx, dz); if (d > 1e-4 && d < 3) b.rotateOnWorldAxis(new THREE.Vector3(dz / d, 0, -dx / d), d / .15); }
-      b.position.copy(v); lastBall = v.clone(); b.visible = true;
+    function putBall(i, v) {   // move a ball, rolling it the way it travels
+      const b = L.balls[Math.min(i, L.balls.length - 1)], last = b.userData.last;
+      if (last) { const dx = v.x - last.x, dz = v.z - last.z, d = Math.hypot(dx, dz); if (d > 1e-4 && d < 3) b.rotateOnWorldAxis(new THREE.Vector3(dz / d, 0, -dx / d), d / .15); }
+      b.position.copy(v); b.userData.last = v.clone(); b.visible = true;
     }
+    const hideBalls = () => L.balls.forEach(b => { b.visible = false; b.userData.last = null; });
     function fade(i) {   // lines of steps after i are faded; -1 fades all
       L.seq.forEach((st, j) => st.arrows.forEach(r => (r._meshes || []).forEach(o => { if (o.material) o.material.opacity = (o.userData.op != null ? o.userData.op : 1) * (j <= i ? 1 : .18); })));
     }
-    function home() { for (const a of L.actors) { Object.assign(a, a.home); a.j = a.home.j; a.bob = 0; apply(a); } L.ball.visible = false; lastBall = null; }
+    function home() {
+      // a drill that says the goalkeeper starts on their knees starts them kneeling
+      const tx = stepTexts(), first = (tx.lines.slice(0, 2).join(' ') + ' ' + (tx.setup || '')).toLowerCase(), knees = /starts? (on|from) (his |her |their |the )?knees|kneeling start|starts? kneeling/.test(first);
+      for (const a of L.actors) { Object.assign(a, a.home); a.j = knees && a.isK ? J('kneel') : a.home.j; if (knees && a.isK) a.pose = 'kneel'; a.bob = 0; apply(a); }
+      hideBalls(); L.owner = null;
+    }
     const byWho = w => w ? L.actors.find(a => a.lab === w.toUpperCase()) : null;
     const nearest = (x, z, r, pred) => { let best = null, d = r; for (const a of L.actors) { if (pred && !pred(a)) continue; const e = Math.hypot(a.x - x, a.z - z); if (e < d) { d = e; best = a; } } return best; };
     const curve = (x1, z1, cx, cz, x2, z2) => t => [(1 - t) ** 2 * x1 + 2 * (1 - t) * t * cx + t * t * x2, (1 - t) ** 2 * z1 + 2 * (1 - t) * t * cz + t * t * z2];
@@ -557,89 +661,283 @@
     }
     const neutral = a => a.isK ? 'set' : 'stand';
     // Work out what every line of a step does, from where everyone is now. Returns a function of time 0..1.
+    // Work out what every line of a step does, from where everyone is now. Returns a function of time 0..1.
     function plan(st) {
-      const was = new Map(L.actors.map(a => [a, {j: a.j, yaw: a.yaw, x: a.x, z: a.z, pose: a.pose}]));
-      const moves = [], shots = [], ends = new Map(), busy = new Set();
-      for (const r of st.arrows) {
-        const [cx, cz] = ctrl(r);
-        if ('psh'.includes(r.k)) { shots.push({r, cx, cz}); continue; }
-        const a = byWho(r.who) || nearest(r.x1, r.y1, 2.6, r.k === 'g' ? (q => q.isK) : null) || nearest(r.x1, r.y1, 2.6);
-        if (!a) continue;
-        const dx = a.x - r.x1, dz = a.z - r.y1, Q = curve(a.x, a.z, cx + dx, cz + dz, r.x2, r.y2);
-        let len = 0, px = a.x, pz = a.z; for (let k = 1; k <= 20; k++) { const [x, z] = Q(k / 20); len += Math.hypot(x - px, z - pz); px = x; pz = z; }
-        moves.push({a, r, Q, len, run: !(a.isK && r.k === 'g')}); ends.set(a, [r.x2, r.y2]); busy.add(a);
+      const tx = stepTexts(), was = new Map(L.actors.map(a => [a, {j: a.j, yaw: a.yaw, x: a.x, z: a.z, pose: a.pose}]));
+      const MS = mentions(L.actors), sentences = tx.all.split(/(?<=[.!?;])\s+/);
+      // the words about a line: its step's text, or for a line with no letter the sentences that name its player
+      if (st.lab && !tx.m.size && tx.lines.length) {   // the steps are written without letters: pair them up in order
+        if (!L.pair || L.pair.src !== tx.all) {
+          L.pair = {src: tx.all, map: new Map()}; let ptr = 0;
+          for (const s2 of L.seq.filter(x => x.lab && x.arrows.length)) {
+            const r0 = s2.arrows.find(a => 'psh'.includes(a.k)) || s2.arrows[0], who = byWho(r0.who) || nearest(r0.x1, r0.y1, r0.k === 'g' ? 8 : 2.6, r0.k === 'g' ? q => q.isK : null) || nearest(r0.x1, r0.y1, 3);
+            const names = who ? MS.filter(m => m.a === who || (who.lab && m.a.lab === who.lab)) : [];
+            let k = tx.lines.findIndex((x, i) => i >= ptr && names.some(m => m.re.test(x)));
+            if (k < 0) { for (let i = Math.min(ptr, tx.lines.length) - 1; i >= 0; i--) if (names.some(m => m.re.test(tx.lines[i]))) { k = i; break; } }
+            if (k >= 0) { L.pair.map.set(s2.lab, tx.lines[k]); ptr = Math.max(ptr, k + 1); }
+          }
+        }
+        tx.m = new Map(L.pair.map);
       }
-      const plans = [];
-      for (const {r, cx, cz} of shots) {
-        const from = byWho(r.who) || nearest(r.x1, r.y1, 2.6);
-        const sx = from ? from.x : r.x1, sz = from ? from.z : r.y1;
-        const Q = curve(sx, sz, cx + (sx - r.x1), cz + (sz - r.y1), r.x2, r.y2), len = Math.hypot(r.x2 - sx, r.y2 - sz);
+      const textFor = acts => st.lab ? (tx.m.get(st.lab) || '') : sentences.filter(x => MS.some(m => acts.includes(m.a) && m.re.test(x))).join(' ');
+      const log = {lab: st.lab, text: (st.lab ? tx.m.get(st.lab) || '' : '').trim() + (st.merged ? '(played with step ' + st.merged + ')' : ''), balls: [], moves: []};
+      // 1. who plays or runs each line
+      const items = st.arrows.map((r, n) => {
+        const ball = 'psh'.includes(r.k);
+        let a = byWho(r.who);
+        if (!a) a = ball ? nearest(r.x1, r.y1, 2.6) : (nearest(r.x1, r.y1, r.k === 'g' ? 8 : 2.6, r.k === 'g' ? q => q.isK : null) || nearest(r.x1, r.y1, 2.6));
+        if (!a && r.k === 'd' && L.owner && Math.hypot(L.owner.x - r.x1, L.owner.z - r.y1) < 4.5) a = L.owner;
+        return {r, n, ball, a, deps: [], ph: 0};
+      });
+      // 2. order inside the step: a ball played from where an earlier line of the same step ends comes after it
+      //    ("S1 passes to the GK; GK passes out to S2", "S3 dribbles in and shoots")
+      for (const b of items) for (const c of items) if (c.n < b.n && b.ball && (c.ball || c.r.k === 'd' || c.r.k === 'r') && Math.hypot(b.r.x1 - c.r.x2, b.r.y1 - c.r.y2) < 2.6) b.deps.push(c);
+      for (let k = 0; k < items.length; k++) for (const b of items) for (const c of b.deps) b.ph = Math.max(b.ph, c.ph + 1);
+      const nph = Math.max(1, ...items.map(x => x.ph + 1));
+      const ends = new Map();   // where each moving player is at the end of the step
+      const moves = [], plans = [], busy = new Set();
+      // 3. runs, dribbles and goalkeeper movements
+      for (const it of items.filter(x => !x.ball)) {
+        const a = it.a, r = it.r; if (!a) continue;
+        const [cx, cz] = ctrl(r), dx = a.x - r.x1, dz = a.z - r.y1, Q = curve(a.x, a.z, cx + dx, cz + dz, r.x2, r.y2);
+        let len = 0, px = a.x, pz = a.z; for (let k = 1; k <= 20; k++) { const [x, z] = Q(k / 20); len += Math.hypot(x - px, z - pz); px = x; pz = z; }
+        const mvSaid = said(textFor([a]), L.actors), sprint = a.isK && r.k === 'g' && len > 2.5 && /sprint|accelerat|runs?\b|races?|gets? up (as )?quick/i.test(mvSaid.get(a) || '');
+        const mv = {a, r, Q, len, ph: it.ph, it, run: !(a.isK && r.k === 'g') || sprint, said: mvSaid};
+        it.mv = mv;
+        moves.push(mv); ends.set(a, [r.x2, r.y2]); busy.add(a);
+      }
+      // 4. balls: who plays it, how, who it goes to and what they do with it
+      let chainN = 0;
+      for (const it of items.filter(x => x.ball).sort((x, y) => x.ph - y.ph)) {
+        const r = it.r, prevBall = it.deps.map(d => d.pl).find(Boolean);
+        let from = it.a || (prevBall && prevBall.to) || null;
+        const sd0 = said(textFor(from ? [from] : L.actors), L.actors);
+        if (!from) {   // nobody at the start of the line: the player the words say plays it, or whoever has the ball
+          const verb = r.k === 's' ? /shoot|shot|finish|strike|fire|volley|drive/i : r.k === 'h' ? /bubble|cross|volley|chip|throw|serve|lob|kick/i : /pass|play|roll|feed|lay|serve|throw|ping/i;
+          let best = 12; for (const [a, t] of sd0) { const d = Math.hypot(a.x - r.x1, a.z - r.y1); if (verb.test(t) && d < best) { best = d; from = a; } }
+          if (!from && L.owner && Math.hypot(L.owner.x - r.x1, L.owner.z - r.y1) < 8) from = L.owner;
+        }
+        const geoTo = nearest(r.x2, r.y2, 3, a => a !== from);
+        let sd = from ? said(textFor([from]), L.actors) : sd0;
+        if (!st.lab && from && geoTo) { const both = sentences.filter(x => MS.some(m => m.a === from && m.re.test(x)) && MS.some(m => m.a === geoTo && m.re.test(x))).join(' '); if (both) sd = said(both, L.actors); }
+        const [cx, cz] = ctrl(r), dep = it.deps.find(d => !d.ball && d.a === from);
+        const sx = r.x1, sz = r.y1;
+        const Q = curve(sx, sz, cx, cz, r.x2, r.y2), len = Math.hypot(r.x2 - sx, r.y2 - sz);
         const hmax = r.k === 'h' ? Math.min(4, Math.max(1.2, len * .16)) : 0;
-        let to = null, dbest = 99;
-        for (const a of L.actors) { if (a === from) continue; const e = ends.get(a) || [a.x, a.z], d = Math.hypot(e[0] - r.x2, e[1] - r.y2); if (d < (a.isK ? (r.k === 's' ? 6 : 3.6) : 2.2) && d < dbest) { dbest = d; to = a; } }
-        const pl = {r, from, Q, hmax, to, sx, sz};
-        if (from) { busy.add(from); pl.fromJ = J(from.isK ? ({p: 'roll', s: 'kick', h: 'throw'}[r.k]) : ({p: 'pass', s: 'kick', h: 'kick'}[r.k])); pl.fromPose = from.isK ? ({p: 'roll', s: 'kick', h: 'throw'}[r.k]) : ({p: 'pass', s: 'kick', h: 'kick'}[r.k]); pl.fromYaw = Math.atan2(r.x2 - sx, r.y2 - sz); pl.start = feet(from, pl.fromYaw); if (pl.fromPose === 'throw' || pl.fromPose === 'roll') pl.start.y = pl.fromPose === 'throw' ? 2.1 * F() / 1.3 : .2; }
+        const chain = prevBall ? prevBall.chain : (dep && dep.ball ? 0 : chainN++);
+        const pl = {r, from, Q, hmax, len, ph: it.ph, it, chain: Math.min(chain, 3)};
+        it.pl = pl;
+        // who it goes to: the player the words name ("to S3", "for the GK"), else whoever ends up where it arrives
+        let to = null;
+        const fromText = from ? (sd.get(from) || '') : '';
+        for (const m of MS) { if (m.a === from) continue; const re = new RegExp('(to|for|into|finds|feeds|plays|serves|towards|at)\\s+(the\\s+)?' + m.re.source.replace(/^\(\^\|\[\^A-Za-z0-9\]\)/, '')); if (re.test(fromText)) { const e = ends.get(m.a) || [m.a.x, m.a.z]; if (Math.hypot(e[0] - r.x2, e[1] - r.y2) < 8) { to = m.a; break; } } }
+        if (!to) { let db = 99; for (const a of L.actors) { if (a === from) continue; const e = ends.get(a) || [a.x, a.z], d = Math.hypot(e[0] - r.x2, e[1] - r.y2), lim = a.isK ? ({s: 6, h: 3.6, p: 2.2}[r.k]) : 2.2; if (d < lim && d < db) { db = d; to = a; } } }
+        if (!to || !to.isK) for (const a of L.actors) {   // the words say a goalkeeper saves, catches or smothers it
+          if (!a.isK || a === from) continue; const c = saveCue(sd.get(a)) || (/receiv|takes? (it|the ball)|controls?|collects?/i.test(sd.get(a) || '') ? 'feet' : null); if (!c || c === 'set') continue;
+          const e = ends.get(a) || [a.x, a.z]; if (Math.hypot(e[0] - r.x2, e[1] - r.y2) < 10) { to = a; break; }
+        }
+        if (!to && r.k === 'p' && from) for (const a of L.actors) {
+          if (!a.isK || a === from) continue; const e = ends.get(a) || [a.x, a.z]; if (Math.hypot(e[0] - r.x2, e[1] - r.y2) > 10) continue;
+          const src = re => re.source.replace(/^\(\^\|\[\^A-Za-z0-9\]\)/, ''), Pm = MS.filter(m => m.a === from || (from.lab && m.a.lab === from.lab)), Km = MS.filter(m => m.a === a);
+          const said2 = sentences.concat(st.lab ? [tx.m.get(st.lab) || ''] : []).join(' ');
+          const both = Pm.some(pm => Km.some(km => [
+            new RegExp(src(km.re) + '[^.;]{0,80}receiv[^.;]{0,30}from (the )?' + src(pm.re)),
+            new RegExp('[Rr]eceiv[^.;]{0,30}from (the )?' + src(pm.re)),
+            new RegExp(src(km.re) + '[^.;]{0,80}(passes|plays|gives it) back to (the )?' + src(pm.re)),
+            new RegExp(src(pm.re) + ' (passes|plays|rolls|serves|feeds|gives)( it| the ball)? (in )?to (the )?' + src(km.re))].some(re => re.test(said2))));
+          if (both) { to = a; break; }
+        }
+        if (!to && r.k !== 'p') {   // a shot or served ball with no one else near where it lands is the goalkeeper's
+          let k = null, dk = 10; for (const a of L.actors) if (a.isK && a !== from) { const e = ends.get(a) || [a.x, a.z], d = Math.hypot(e[0] - r.x2, e[1] - r.y2); if (d < dk) { dk = d; k = a; } }
+          if (k && !L.actors.some(a => !a.isK && a !== from && Math.hypot(a.x - r.x2, a.z - r.y2) < dk)) to = k;
+        }
+        pl.to = to;
+        if (plans.some(q => q.ph === pl.ph && ((from && q.from === from) || (to && q.to === to) || /\bor\b|either/i.test(textFor(from ? [from] : L.actors))))) { log.balls.push({line: r.k, from: from ? from.lab : '?', plays: '', to: to ? to.lab : '', does: '(other option: not played)', cue: '', order: it.ph + 1}); it.pl = null; continue; }
+        // the words say the goalkeeper moves for it ("recovers to S2 for a bubble"): they get there first
+        if (to && to.isK && !moves.some(m => m.a === to)) {
+          const kt = sd.get(to) || '', ex = to.x, ez = to.z, dd = Math.hypot(r.x2 - ex, r.y2 - ez);
+          if (dd > 1.2 && /recover|drops?|steps?|shuffl|moves?|cross[- ]?steps?|gets? across|sets? (up|again)|comes? (out|off)|closes?|attacks?|reposition/i.test(kt)) {
+            const ux = (sx - r.x2), uz = (sz - r.y2), ul = Math.hypot(ux, uz) || 1;
+            let px = r.x2 + ux / ul * .6, pz = r.y2 + uz / ul * .6, cxs = (ex + px) / 2, czs = (ez + pz) / 2;
+            // the diagram's own unlettered keeper line to that spot: use it here, and not again later
+            const later = L.seq.find(x => x.i > st.i && !x.lab && x.arrows.length === 1 && x.arrows[0].k === 'g' && Math.hypot(x.arrows[0].x2 - px, x.arrows[0].y2 - pz) < 2.5 && (byWho(x.arrows[0].who) || nearest(x.arrows[0].x1, x.arrows[0].y1, 8, q => q.isK)) === to);
+            if (later) { const g = later.arrows[0], [gx, gz] = ctrl(g); px = g.x2; pz = g.y2; cxs = gx + (ex - g.x1); czs = gz + (ez - g.y1); later.arrows = []; later.merged = st.lab || '(earlier)'; }
+            const Q2 = curve(ex, ez, cxs, czs, px, pz), mv = {a: to, r: {k: 'g', x1: ex, y1: ez, x2: px, y2: pz}, Q: Q2, len: Math.hypot(px - ex, pz - ez), ph: it.ph, run: false, said: sd, synthetic: true};
+            moves.push(mv); ends.set(to, [px, pz]); busy.add(to);
+            log.moves.push({who: to.lab, line: 'g (from the words)', ends: '', order: it.ph + 1});
+          }
+        }
+        if (from) {
+          busy.add(from); pl.fromPose = playCue(sd.get(from), from.isK, r.k); pl.fromJ = J(pl.fromPose); pl.fromYaw = Math.atan2(r.x2 - sx, r.y2 - sz);
+          pl.sv = new THREE.Vector3(sx, pl.fromPose === 'throw' ? 2.1 * F() / 1.3 : pl.fromPose === 'lob' ? .9 * F() / 1.3 : pl.fromPose === 'roll' ? .2 : .15, sz);
+          const fe = ends.get(from) || [from.x, from.z];
+          pl.approach = !dep && Math.hypot(fe[0] - sx, fe[1] - sz) > 1.6;   // runs to the ball first
+          pl.carry = pl.approach && /dribbl|carr(y|ies)|runs? with|drives? (in|at|forward)|takes? (a |the )?touch/i.test(sd.get(from) || '');
+          pl.spot = [sx - Math.sin(pl.fromYaw) * .42 * F(), sz - Math.cos(pl.fromYaw) * .42 * F()];
+          if (pl.fromPose === 'throw' || pl.fromPose === 'lob' || pl.fromPose === 'roll') pl.spot = [sx, sz];
+        }
         if (to) {
           busy.add(to);
           const e = ends.get(to) || [to.x, to.z];
           pl.toYaw = Math.atan2(sx - e[0], sz - e[1]);
           if (to.isK) {
             const rx = r.x2 - e[0], rz = r.y2 - e[1], lx = rx * Math.cos(pl.toYaw) - rz * Math.sin(pl.toYaw), lat = Math.abs(lx), side = lx > 0 ? 'l' : 'r', d = Math.hypot(rx, rz) || 1;
-            pl.toPose = r.k === 'h' ? (lat > 1.8 ? 'div' + side : 'w') : (lat > 1.4 ? 'low' + side : 'bask');
-            const reach = /^(div|low)/.test(pl.toPose) ? Math.max(0, d - .9 * F()) : Math.min(1.2, d * .6);
+            const fromWords = from ? (sd.get(from) || '') : '';
+            let cue = saveCue(sd.get(to));
+            if (!cue || cue === 'auto' || cue === 'set') {   // the server's words can say what the goalkeeper does: "S1 low dive towards cone"
+              const c2 = saveCue(fromWords.replace(/\b(serves?|plays?|passes?|strikes?|shoots?|hits?|drives?|kicks?)\b/gi, ''));
+              if (c2 && c2 !== 'auto' && c2 !== 'set') cue = c2;
+            }
+            if (!cue || cue === 'auto' || cue === 'set') {   // or a sentence elsewhere in the steps that names both of them
+              const idx = st.i, pool = [];
+              tx.m.forEach((v, k) => { const j = L.seq.findIndex(x => x.lab === k); pool.push([Math.abs(j - idx) + (j > idx ? .5 : 0), v]); });
+              if (!st.lab) sentences.forEach(v => pool.push([5, v]));
+              pool.sort((x, y) => x[0] - y[0]);
+              for (const [, v] of pool) {
+                if (!(from && MS.some(m => (m.a === from || (from.lab && m.a.lab === from.lab)) && m.re.test(v)) && MS.some(m => m.a === to && m.re.test(v)))) continue;
+                const c3 = saveCue(v); if (c3 && c3 !== 'auto' && c3 !== 'set') { cue = c3; break; }
+              }
+            }
+            const ballWords = (fromWords + ' ' + (sd.get(to) || '')).replace(/\bfrom (the )?(near |far |back |front )?(post|corner)/gi, '');
+            if ((!cue || cue === 'auto' || cue === 'set' || cue === 'tip') && r.k !== 'p') {   // where the ball goes: corners, posts and low drives are dived for
+              if (/top corner|top bins|high to|over (his|her|their|the) head/i.test(ballWords)) cue = 'div';
+              else if (/corner|\bpost\b|post area|low[, ]+(driven )?(shot|drive|ball)|along the ground|skidding/i.test(ballWords)) cue = 'low';
+            }
+            if (!cue && r.k === 'p' && /serv(es|ice)|feeds? .{0,20}hands|to (his|her|their|the gk'?s) hands/i.test(fromWords)) cue = 'bask';   // a service to a goalkeeper is caught
+            const wide = r.k === 'h' ? lat > 1.8 : lat > 1.4, byHand = /roll|lob|throw/.test(pl.fromPose || '');
+            pl.toPose = cue === 'punch' ? 'punch' : cue === 'spread' ? 'spread' : cue === 'kneel' ? 'kneel' : cue === 'div' ? 'div' + side
+              : cue === 'low' ? 'low' + side : cue === 'w' ? 'w' : cue === 'bask' ? 'bask'
+              : cue === 'tip' ? (wide ? (r.k === 'h' ? 'div' : 'low') + side : (r.k === 'h' ? 'punch' : 'bask'))
+              : r.k === 'h' ? (wide ? 'div' + side : 'w') : r.k === 's' ? (wide ? 'low' + side : 'bask')
+              : cue === 'auto' || byHand ? (wide ? 'low' + side : 'bask') : 'stand';   // a pass to feet is taken on the feet
+            pl.cue = cue || '';
+            const reach = /^(div|low)/.test(pl.toPose) ? Math.max(0, d - .9 * F()) : pl.toPose === 'spread' || pl.toPose === 'kneel' ? Math.min(2.5, d * .7) : pl.toPose === 'stand' ? Math.max(0, d - .5) : Math.min(1.2, d * .6);
             pl.off = [rx / d * reach, rz / d * reach];
-            const save = {x: to.x, z: to.z, yaw: to.yaw, j: to.j};
-            Object.assign(to, {x: e[0] + pl.off[0], z: e[1] + pl.off[1], yaw: pl.toYaw, j: J(pl.toPose)}); apply(to);
-            pl.catchAt = hands(to);
-            Object.assign(to, save); apply(to);
+            if (pl.toPose !== 'stand') {
+              const save = {x: to.x, z: to.z, yaw: to.yaw, j: to.j};
+            void 0;
+              Object.assign(to, {x: e[0] + pl.off[0], z: e[1] + pl.off[1], yaw: pl.toYaw, j: J(pl.toPose)}); apply(to);
+              pl.catchAt = hands(to);
+              Object.assign(to, save); apply(to);
+            }
           } else { pl.toPose = 'stand'; pl.off = [0, 0]; }
           pl.toJ = J(pl.toPose);
+          ends.set(to, [e[0] + pl.off[0], e[1] + pl.off[1]]);
         }
         plans.push(pl);
+        log.balls.push({line: r.k, from: from ? from.lab : '?', plays: pl.fromPose || '', to: to ? to.lab : '', does: pl.toPose || '', cue: pl.cue || '', order: it.ph + 1});
       }
+      // a goalkeeper moving with no ball to them ends in the pose their words give (spreads, sets…)
+      for (const mv of moves) {
+        if (mv.synthetic) continue;
+        if (mv.a.isK && !plans.some(p => p.to === mv.a)) { const c = saveCue(mv.said.get(mv.a)); if (c === 'spread' || c === 'kneel') mv.endPose = c; }
+        log.moves.push({who: mv.a.lab, line: mv.r.k, ends: mv.endPose || '', order: mv.ph + 1});
+      }
+      L.lastLog = log;
       const relax = L.actors.filter(a => !busy.has(a) && ACT[a.pose]);
+      const last = plans.slice().sort((x, y) => y.ph - x.ph)[0];
       const ease = t => t < .5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
-      return t => {
-        const e = ease(t);
-        for (const a of relax) { const w = smooth(clamp(t / .3)); a.j = mix(was.get(a).j, J(neutral(a)), w); if (t >= 1) a.pose = neutral(a); apply(a); }
+      // ---- timing, in seconds at normal speed ----
+      // runs ~5 yd/s, dribbles ~4, a goalkeeper's shuffle ~3; passes ~10, shots ~17, served and crossed balls ~9,
+      // rolls and underarm serves ~7, throws ~12. A strike takes 0.3 s to wind up.
+      const BV = {pass: 10, kick: 17, throw: 12, roll: 7, lob: 7};
+      for (const mv of moves) { mv.dur = Math.max(.5, mv.len / (mv.run ? (mv.r.k === 'd' ? 4 : 5) : 3)); mv.start = mv.start || 0; }
+      for (const p of plans) {
+        p.start = p.start || 0;
+        const v = p.r.k === 'h' ? (p.fromPose === 'throw' ? 12 : p.fromPose === 'lob' ? 7 : 9) : p.r.k === 's' ? 17 : (BV[p.fromPose] || 10);
+        p.tf = Math.max(.4, p.len / v); p.tw = p.from ? .3 : 0;
+        p.ta = p.from && p.approach ? Math.hypot(p.spot[0] - p.from.x, p.spot[1] - p.from.z) / 5 : 0;
+        p.dur = p.ta + p.tw + p.tf;
+      }
+      const ofItem = it => it.mv || it.pl;
+      const order = () => { for (let k = 0; k < items.length; k++) for (const it of items) { const o = ofItem(it); if (!o) continue; o.start = Math.max(o.start || 0, ...it.deps.map(d => ofItem(d)).filter(Boolean).map(d => (d.start || 0) + d.dur + (d.tf ? .2 : 0))); } };   // a received ball is controlled for a moment before it is played on
+      order();
+      for (const mv of moves) {   // "GK rolls the ball to S1, then accelerates around the mannequin"
+        const p = plans.find(q => q.from === mv.a && !mv.synthetic);
+        if (p && Math.hypot(mv.r.x1 - p.r.x1, mv.r.y1 - p.r.y1) < 3 && Math.hypot(mv.r.x2 - p.r.x1, mv.r.y2 - p.r.y1) > 1) mv.start = Math.max(mv.start, p.start + p.ta + p.tw + .15);
+      }
+      for (const p of plans) {
+        const mv = p.to && moves.find(m => m.a === p.to);
+        if (!mv) continue;
+        if (!mv.run) {   // a goalkeeper moving for the ball is set just before it arrives
+          const arrive = Math.max(p.start + p.dur, mv.start + mv.dur + .15); p.start = arrive - p.dur;
+        } else {         // a runner arrives with the ball
+          const T = Math.max(mv.start + mv.dur, p.start + p.dur); mv.start = T - mv.dur; p.start = T - p.dur;
+        }
+      }
+      order();
+      const total = Math.max(.6, ...moves.map(m => m.start + m.dur), ...plans.map(p => p.start + p.dur + .15));
+      const loc = (tau, o) => clamp((tau - o.start) / o.dur);
+      plans.forEach((p, k) => { if (log.balls[k]) log.balls[k].time = [p.start, p.start + p.ta + p.tw, p.start + p.dur].map(v => +v.toFixed(2)); });
+      moves.forEach((m, k) => { if (log.moves[k]) log.moves[k].time = [m.start, m.start + m.dur].map(v => +v.toFixed(2)); });
+      log.total = +total.toFixed(2);
+      hideBalls();
+      const f = t => {
+        const tau = t * total;
+        for (const a of relax) { const w = smooth(clamp(tau / .4)); a.j = mix(was.get(a).j, J(neutral(a)), w); if (t >= 1) a.pose = neutral(a); apply(a); }
         for (const mv of moves) {
-          const a = mv.a, [x, z] = mv.Q(e), w0 = was.get(a);
+          if (tau < mv.start) continue;
+          const lt = loc(tau, mv);
+          const a = mv.a, e = ease(lt), [x, z] = mv.Q(e), w0 = mv.j0 || (mv.j0 = a.j);
           a.x = x; a.z = z;
           if (mv.run) {
-            const [x2, z2] = mv.Q(Math.min(1, e + .03)); if (Math.hypot(x2 - x, z2 - z) > 1e-4) a.yaw = turn(a.yaw, Math.atan2(x2 - x, z2 - z), t < .15 ? .35 : 1);
+            const [x2, z2] = mv.Q(Math.min(1, e + .03)); if (Math.hypot(x2 - x, z2 - z) > 1e-4) a.yaw = turn(a.yaw, Math.atan2(x2 - x, z2 - z), lt < .15 ? .35 : 1);
             const phase = mv.len * e / (1.05 * F() / 1.3) * Math.PI, stride = mix(J('run'), J('run', true), .5 + .5 * Math.sin(phase));
-            const inw = smooth(clamp(t / .12)), outw = smooth(clamp((1 - t) / .14));
-            a.j = mix(t < .5 ? w0.j : J('stand'), stride, t < .5 ? inw : outw); a.bob = .05 * F() * Math.abs(Math.sin(phase)) * Math.min(inw, outw);
-            a.pose = t < 1 ? 'run' : 'stand'; if (t >= 1) { a.j = J('stand'); a.bob = 0; }
+            const inw = smooth(clamp(lt / .12)), outw = smooth(clamp((1 - lt) / .14));
+            a.j = mix(lt < .5 ? w0 : J('stand'), stride, lt < .5 ? inw : outw); a.bob = .05 * F() * Math.abs(Math.sin(phase)) * Math.min(inw, outw);
+            a.pose = lt < 1 ? 'run' : 'stand'; if (lt >= 1) { a.j = J('stand'); a.bob = 0; }
           } else {
             const phase = mv.len * e / .55 * Math.PI;   // a goalkeeper shuffles: stays set, with small quick steps
-            a.j = mix(w0.j, J('set'), smooth(clamp(t / .2))); a.bob = .03 * F() * Math.abs(Math.sin(phase)) * (t < 1 ? 1 : 0); a.pose = 'set';
+            a.j = mix(w0, J('set'), smooth(clamp(lt / .2))); a.bob = .03 * F() * Math.abs(Math.sin(phase)) * (lt < 1 ? 1 : 0); a.pose = 'set';
+            if (mv.endPose) { const w = smooth(clamp((lt - .6) / .4)); a.j = mix(a.j, J(mv.endPose), w); if (w > .5) a.pose = mv.endPose; a.bob *= 1 - w; }
+          }
+          if (a.isK && !plans.some(p => p.to === a) && lt > .6) {   // a goalkeeper finishes a move facing the play
+            const others = L.actors.filter(o => !o.isK); let tg = L.owner && !L.owner.isK ? L.owner : null, db = 1e9;
+            if (!tg) for (const o of others) { const d = Math.hypot(o.x - a.x, o.z - a.z); if (d < db) { db = d; tg = o; } }
+            if (tg) { a.yaw = turn(a.yaw, Math.atan2(tg.x - a.x, tg.z - a.z), smooth(clamp((lt - .6) / .4))); if (lt >= 1 && mv.run) { a.j = J('set'); a.pose = 'set'; } else if (mv.run) a.j = mix(a.j, J('set'), smooth(clamp((lt - .85) / .15))); }
           }
           apply(a);
-          if (mv.r.k === 'd') putBall(feet(a, a.yaw));
+          if (mv.r.k === 'd') putBall(0, feet(a, a.yaw));
         }
         for (const p of plans) {
-          if (p.from) {   // wind into the strike, then follow through
-            const w = smooth(clamp(t / .14)), w0 = was.get(p.from);
-            p.from.j = mix(w0.j, p.fromJ, w); p.from.yaw = turn(w0.yaw, p.fromYaw, w); p.from.pose = p.fromPose; apply(p.from);
+          if (tau < p.start) continue;
+          const lt = loc(tau, p), A = p.ta / p.dur, Wd = p.tw / p.dur;
+          if (p.from) {
+            const a = p.from;
+            if (p.j0 == null) p.j0 = {j: a.j, yaw: a.yaw, x: a.x, z: a.z};
+            if (A && lt < A) {   // run to the ball
+              const k = ease(lt / A); a.x = p.j0.x + (p.spot[0] - p.j0.x) * k; a.z = p.j0.z + (p.spot[1] - p.j0.z) * k;
+              a.yaw = turn(p.j0.yaw, Math.atan2(p.spot[0] - p.j0.x, p.spot[1] - p.j0.z), smooth(clamp(lt / (A * .3))));
+              const phs = Math.hypot(p.spot[0] - p.j0.x, p.spot[1] - p.j0.z) * k / (1.05 * F() / 1.3) * Math.PI;
+              a.j = mix(p.j0.j, mix(J('run'), J('run', true), .5 + .5 * Math.sin(phs)), smooth(clamp(lt / .08))); a.pose = 'run'; apply(a);
+              if (p.carry) putBall(p.chain, feet(a, a.yaw)); else if (p.sv) putBall(p.chain, p.sv);
+              continue;
+            }
+            if (A) { a.x = p.spot[0]; a.z = p.spot[1]; }
+            const w = smooth(clamp((lt - A) / Math.max(.01, Wd))), j1 = A ? J('run') : p.j0.j;
+            a.j = mix(j1, p.fromJ, w); a.yaw = turn(A ? Math.atan2(p.spot[0] - p.j0.x, p.spot[1] - p.j0.z) : p.j0.yaw, p.fromYaw, w); a.pose = p.fromPose; apply(a);
           }
-          const u = clamp((t - .12) / .88), ue = ease(u);
-          if (t < .12) { if (p.start) putBall(p.start); continue; }
+          const u = clamp((lt - A - Wd) / Math.max(.01, 1 - A - Wd)), ue = p.r.k === 's' ? u : ease(u);
+          if (lt < A + Wd) { if (p.sv) putBall(p.chain, p.sv); continue; }
           let [x, z] = p.Q(ue), y = .15 + 4 * p.hmax * ue * (1 - ue);
-          if (p.start && p.start.y > .15) y += (p.start.y - .15) * (1 - ue);
+          if (p.sv && p.sv.y > .15) y += (p.sv.y - .15) * (1 - ue);
           if (p.catchAt) { y += (p.catchAt.y - .15) * ue * ue; x += (p.catchAt.x - p.r.x2) * ue * ue; z += (p.catchAt.z - p.r.y2) * ue * ue; }
-          putBall(new THREE.Vector3(x, Math.max(.15, y), z));
+          putBall(p.chain, new THREE.Vector3(x, Math.max(.15, y), z));
           if (p.to) {
-            const a = p.to, mv = moves.find(m => m.a === a), w = smooth(clamp((u - .42) / .4));
-            if (!mv) { if (!p.base) p.base = [a.x, a.z]; a.x = p.base[0]; a.z = p.base[1]; }
-            const w0 = was.get(a);
+            const a = p.to, mv = moves.find(m => m.a === a), arrive = p.start + p.dur, lead = /^(div|low)/.test(p.toPose) ? .45 : .35;
+            const w = smooth(clamp((tau - (arrive - lead)) / (lead - .05)));
+            if (p.b0 == null) p.b0 = {x: a.x, z: a.z, yaw: a.yaw, j: a.j};
+            if (!mv) { a.x = p.b0.x; a.z = p.b0.z; }
             a.x += p.off[0] * w; a.z += p.off[1] * w;
-            a.yaw = turn(mv ? a.yaw : w0.yaw, p.toYaw, smooth(clamp(u / .4)));
-            a.j = mix(mv ? a.j : w0.j, p.toJ, w); if (w > .5) a.pose = p.toPose; apply(a);
-            if (t >= 1 && p.catchAt) putBall(hands(a));
+            a.yaw = turn(mv ? a.yaw : p.b0.yaw, p.toYaw, smooth(clamp((tau - p.start) / .5)));
+            a.j = mix(mv ? a.j : p.b0.j, p.toJ, w); if (w > .5) a.pose = p.toPose; apply(a);
+            if (u >= 1) putBall(p.chain, p.catchAt ? hands(a) : feet(a, a.yaw));
           }
         }
+        if (t >= 1) L.owner = last ? last.to || null : L.owner;
       };
+      f.total = total;
+      return f;
     }
     const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const api = {
@@ -653,6 +951,7 @@
         const f = L.seq[i] ? plan(L.seq[i]) : null;
         if (!f) { draw(); return; }
         if (!animate || reduce) { f(1); draw(); return; }
+        dur = f.total * 1000 * dur / 1375;   // dur is 1375 ms at 1x: keep the speed button working
         await new Promise(done => {
           const t0 = performance.now();
           const tick = now => {
@@ -664,6 +963,8 @@
           requestAnimationFrame(tick);
         });
       },
+      // For checking: what each step does, as the animation understands it.
+      async explain() { await build(); const out = []; home(); for (const st of L.seq) { plan(st)(1); out.push(L.lastLog); } home(); return out; },
       // Back to the still picture (full) or to the start of the animation, lines faded, ready to play.
       clear(full) {
         token++;

@@ -657,6 +657,7 @@ async function draftFromNotes(notes, prev, opts = {}) {
 Rules:
 - Build exactly what the coach describes: their drills, distances, servers and sequence. Keep their wording where it works. You may tidy the order, split actions into steps, and add short, standard goalkeeping coaching points that fit the drill when the coach gives none.
 - Each activity becomes one block in tech.progs (usually 2-3). If the notes describe a game-like or multi-situational activity in goal, put it in "game"; otherwise "game" is null.
+- When the notes are split into a TECHNICAL section and an IN GOAL section, the TECHNICAL section goes only in tech.progs and the IN GOAL section only in "game". Do not move activities between them.
 - Steps: one action per step. If the diagram uses step letters, start each step with the letter then " — ".
 - Draw a diagram for every block that matches the steps exactly: same players, positions and arrows with the same letters.${opts.video ? VIDEO_RULES : ''}
 

@@ -411,7 +411,10 @@ function editor() {
    <div class="tabs" role="tablist"><button role="tab" aria-selected="${!pv}" data-tab="build">Build</button><button role="tab" aria-selected="${pv}" data-tab="preview">Preview</button></div></div>
    ${pv ? `<div id="dzprev">${A.sheetHTML(Object.assign({}, previewObj(), {id: 'preview', n: ''}), true)}</div>` : `
 
-   ${st.hasClaude ? `<section class="upcard ai"><h2>Help me write it</h2><p class="small">${hasContent() ? 'Tell AI what to change, add or tidy up. It edits the session below.' : 'Describe the session in your own words: drills, servers, distances, sequence. AI fills in the form and draws the diagrams. You can change anything afterwards.'}</p><textarea id="dzai" rows="3" placeholder="${hasContent() ? 'e.g. Add a third progression where S2 plays a live 1v1. Tidy the coaching points.' : 'e.g. Block saves for U12s. GK in a 4-yard mini goal, S1 and S2 6 yards out pass across and shoot. Then a 1v1 from the top of the box. End with a game of GK wars.'}"></textarea><div class="row"><button class="btn" id="dzaigo">${hasContent() ? 'Ask AI to change it' : 'Draft it for me'}</button><span class="status" id="dzaist" role="status"></span></div>${pvBox()}</section>` : ''}
+   ${st.hasClaude ? `<section class="upcard ai"><h2>Help me write it</h2><p class="small">${hasContent() ? 'Tell AI what to change, add or tidy up in each part. It edits the session below. Leave a part empty to keep it as it is.' : 'Describe the session in your own words: drills, servers, distances, sequence. AI fills in the form and draws the diagrams. You can change anything afterwards.'}</p>
+    <div class="aisec"><label for="dzaiT"><b>Technical</b> <span class="small">${hasContent() ? 'Changes to the technical progressions' : 'The technical progressions (usually 2–3)'}</span></label><textarea id="dzaiT" rows="3" placeholder="${hasContent() ? 'e.g. Add a third progression where S2 plays a live 1v1. Tidy the coaching points.' : 'e.g. Block saves for U12s. GK in a 4-yard mini goal, S1 and S2 6 yards out pass across and shoot. Then a 1v1 from the top of the box.'}"></textarea></div>
+    <div class="aisec"><label for="dzaiG"><b>In goal</b> <span class="small">${hasContent() ? 'Changes to the in-goal activity' : 'Optional: the game-like activity in the big goal'}</span></label><textarea id="dzaiG" rows="3" placeholder="${hasContent() ? 'e.g. Make it 3 servers and add a scoring system.' : 'e.g. GK wars: two goals 20 yards apart, GKs score by throwing or kicking, first to 5.'}"></textarea></div>
+    <div class="row"><button class="btn" id="dzaigo">${hasContent() ? 'Ask AI to change it' : 'Draft it for me'}</button><span class="status" id="dzaist" role="status"></span></div>${pvBox()}</section>` : ''}
    <section class="upcard"><h2>Basics</h2><div class="ugrid">
     <label class="wide">Coach's name<input data-p="author" value="${esc(s.author || '')}" maxlength="80" placeholder="Your name, shown on the session as Designed by" autocomplete="name"></label>
     <label class="wide">Title<input data-p="title" value="${esc(s.title)}" maxlength="120" placeholder="e.g. Block saves and recovery"></label>
@@ -447,7 +450,7 @@ function editor() {
    <div class="dzbar"><span class="status" id="dzstatus" role="status">${D.draftId ? 'Draft saved · only you can see it' : 'Not saved yet'}</span><span class="dzbarb">${D.draftId ? '<button class="btn ghost danger" id="dzdel">Delete draft</button>' : ''}<button class="btn ghost" id="dzsave">Save draft</button><button class="btn pri" id="dzpub">${pubLabel()}</button></span></div>
   </div>`;
   bindEditor();
-  if (D.focusAI && $('#dzai')) { D.focusAI = false; $('#dzai').focus(); }
+  if (D.focusAI && $('#dzaiT')) { D.focusAI = false; $('#dzaiT').focus(); }
 }
 const hasContent = () => !!(D.s.title || D.s.tech.progs.some(b => b.seq.some(x => x.trim()) || (b.dg && b.dg !== 'G')));
 function previewObj() {
@@ -543,8 +546,12 @@ function bindEditor() {
   };
   const ai = $('#dzaigo');
   if (ai) ai.onclick = async () => {
-    const notes = $('#dzai').value.trim();
-    if (!notes) { const s2 = $('#dzaist'); s2.textContent = 'Write your notes first.'; s2.classList.add('bad'); return; }
+    const tech = $('#dzaiT').value.trim(), goal = $('#dzaiG').value.trim();
+    if (!tech && !goal) { const s2 = $('#dzaist'); s2.textContent = 'Write your notes in the Technical or In goal section first.'; s2.classList.add('bad'); return; }
+    // the two sections tell AI which part of the session each note is for
+    const notes = hasContent()
+      ? [tech ? 'Changes to the TECHNICAL part (tech.progs): ' + tech : 'Keep the TECHNICAL part (tech.progs) exactly as it is.', goal ? 'Changes to the IN GOAL part ("game"): ' + goal : 'Keep the IN GOAL part ("game") exactly as it is.'].join('\n')
+      : ['TECHNICAL (put these in tech.progs, one block per activity):', tech || '(none given: write 2 technical progressions that build towards the in-goal activity below)', '', 'IN GOAL (put this in "game", the in-goal activity; set "game" to null only if this is empty):', goal || '(none: "game" is null)'].join('\n');
     ai.disabled = true; const s2 = $('#dzaist'); s2.classList.remove('bad'); s2.textContent = hasContent() ? 'AI is making the changes…' : 'AI is drafting your session…';
     try {
       const keep = {topic: D.s.topic, level: D.s.level, fmt: D.s.fmt};
