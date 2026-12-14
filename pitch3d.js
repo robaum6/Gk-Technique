@@ -8,7 +8,7 @@
   const KITS = {y: '#f2c230', g: '#2f9e44', o: '#f97316', p: '#ec4899', k: '#1f2937', u: '#7c3aed', c: '#06b6d4'};
   const KIT_NAMES = {y: 'Yellow', g: 'Green', o: 'Orange', p: 'Pink', k: 'Black', u: 'Purple', c: 'Sky blue'};
   const TEAM = {S: {sh: '#1f4fd1', pa: '#13245e', so: '#1f4fd1'}, A: {sh: '#d62828', pa: '#ffffff', so: '#d62828'}, D: {sh: '#f4f4f4', pa: '#1f2937', so: '#f4f4f4'}};
-  const POSES = {set: 'Set position', stand: 'Standing', run: 'Running', w: 'W catch (high)', bask: 'Basket catch', low: 'Low dive', div: 'Extension dive', punch: 'Punch', kick: 'Kick / strike', pass: 'Pass (side foot)', throw: 'Overarm throw', roll: 'Roll out'};
+  const POSES = {set: 'Set position', stand: 'Standing', run: 'Running', w: 'W catch (high)', bask: 'Basket catch', low: 'Low dive', div: 'Extension dive', punch: 'Punch', kick: 'Kick / strike', pass: 'Pass (side foot)', lob: 'Underarm serve', throw: 'Overarm throw', roll: 'Roll out'};
   const SIDED = {low: 1, div: 1};
   const ARW = {p: '#0b0f17', s: '#ff2e43', h: '#7fd8ff', r: '#ffffff', g: '#ffe14d', d: '#ffffff'};
   const HALO = {p: '#ffffff', s: '#0b1320', h: '#0b1320', r: '#0b1320', g: '#0b1320', d: '#0b1320'};
@@ -112,6 +112,7 @@
     kick: {torso: [-.18, 0, 0], head: [.15, 0, 0], hL: [.15, 0, .06], hR: [-1.3, 0, -.04], kL: .25, kR: .25, bR: .35, sL: [-.2, 0, 1.15], sR: [.5, 0, -.9], fL: -.3, fR: -.4, ball: 'footR'},
     pass: {torso: [.08, .2, 0], head: [.1, 0, 0], hL: [-.05, 0, .08], hR: [-.55, -1.1, -.1], kL: .35, kR: .35, sL: [-.2, 0, .75], sR: [.25, 0, -.6], fL: -.4, fR: -.4, ball: 'footR'},
     throw: {torso: [-.12, .45, 0], head: [.05, -.35, 0], hL: [-.55, 0, .05], hR: [.35, 0, -.05], kL: .45, kR: .2, sL: [-1.3, 0, .2], sR: [-2.9, 0, -.25], fL: -.3, fR: -1.2, ball: [0, .05, -.05], ballHand: 'R'},
+    lob: {torso: [.18, .1, 0], head: [-.25, 0, 0], hL: [-.4, 0, .05], hR: [.3, 0, -.05], kL: .4, kR: .3, bR: .2, sL: [-.35, 0, .3], sR: [-1.25, 0, -.12], fL: -.5, fR: -.25, ball: [0, -.04, .08], ballHand: 'R'},
     roll: {torso: [.85, .1, 0], head: [-.7, 0, 0], hL: [-1.1, 0, .06], hR: [.2, 0, -.06], kL: 1.5, kR: 1.2, bR: .5, sL: [-.45, 0, .2], sR: [-.15, 0, -.1], fL: -.15, fR: -.1, ball: [0, 0, .04], ballHand: 'R'}
   };
   function pose(k, name) {
@@ -346,15 +347,28 @@
       }
     }
     // players
+    const ORD = 'ABCDEFGH123456789', ordered = m.arrows.slice().sort((a, b) => (a.lab ? ORD.indexOf(a.lab) : 99) - (b.lab ? ORD.indexOf(b.lab) : 99));
     for (const it of people) {
-      const out = m.arrows.find(a => Math.hypot(a.x1 - it.x, a.y1 - it.y) < 1.6);
-      let name = it.pose;
-      if (!name) name = it.k === 'K' ? (out && out.k === 'p' ? 'pass' : out && out.k === 's' ? 'kick' : out && out.k === 'h' ? 'throw' : 'set') : out ? ({p: 'pass', s: 'kick', h: 'throw', r: 'run', d: 'run'}[out.k] || 'stand') : 'stand';
-      let yaw;
+      // Pose and facing come from what the player does in the drill, taken in step order (A, B, C…).
+      const lab0 = String(it.a || (it.k === 'K' ? 'GK' : '')).toUpperCase();
+      const from = a => a.who ? a.who.toUpperCase() === lab0 : Math.hypot(a.x1 - it.x, a.y1 - it.y) < 1.6;
+      const outs = ordered.filter(from), ballOut = outs.filter(a => 'psdh'.includes(a.k));
+      let name = it.pose, yaw, out = null;
+      if (it.k === 'K') {
+        // where the keeper goes: their spot plus the ends of their own movement lines
+        const spots = [[it.x, it.y]].concat(outs.filter(a => a.k === 'g' || a.k === 'r').map(a => [a.x2, a.y2]));
+        const inc = ordered.filter(a => !from(a) && 'psh'.includes(a.k) && spots.some(q => Math.hypot(a.x2 - q[0], a.y2 - q[1]) < 3));
+        if (!name) name = inc.some(a => a.k === 'h') ? 'w' : inc.length ? 'set' : ballOut[0] ? ({p: 'roll', s: 'kick', h: 'throw', d: 'run'}[ballOut[0].k]) : 'set';
+        const pool = inc.length ? inc.map(a => [a.x1, a.y1]) : people.filter(p => p !== it && p.k !== 'K').map(p => [p.x, p.y]);
+        if (pool.length) { const c = pool.reduce((t, p) => [t[0] + p[0], t[1] + p[1]], [0, 0]); yaw = Math.atan2(c[0] / pool.length - it.x, c[1] / pool.length - it.y); } else yaw = 0;
+      } else {
+        out = ballOut[0] || outs[0] || null;
+        if (!name) name = out ? ({p: 'pass', s: 'kick', h: 'kick', r: 'run', d: 'run'}[out.k] || 'stand') : 'stand';
+      }
       const tgt = (x, y) => Math.atan2(x - it.x, y - it.y);
       if (it.face === 'g') yaw = Math.PI; else if (it.face === 'a') yaw = 0; else if (it.face === 'l') yaw = -Math.PI / 2; else if (it.face === 'r') yaw = Math.PI / 2;
+      else if (it.k === 'K') {}
       else if (out && Math.hypot(out.x2 - it.x, out.y2 - it.y) > .5) yaw = tgt(out.x2, out.y2);
-      else if (it.k === 'K') { const inc = m.arrows.filter(a => Math.hypot(a.x2 - it.x, a.y2 - it.y) < 2.5 || Math.hypot(a.x1 - it.x, a.y1 - it.y) > 2.5).map(a => [a.x1, a.y1]); const o = people.filter(p => p !== it && p.k !== 'K').map(p => [p.x, p.y]); const pool = inc.length ? inc : o; if (pool.length) { const c = pool.reduce((s, p) => [s[0] + p[0], s[1] + p[1]], [0, 0]); yaw = tgt(c[0] / pool.length, c[1] / pool.length); } else yaw = 0; }
       else { const k = keepers.slice().sort((a, b) => Math.hypot(a.x - it.x, a.y - it.y) - Math.hypot(b.x - it.x, b.y - it.y))[0]; yaw = k ? tgt(k.x, k.y) : Math.PI; }
       const kit = it.k === 'K' ? {sh: KITS[m.kit] || KITS.y, pa: '#1f2937', so: KITS[m.kit] || KITS.y, gloves: true, cuff: m.kit === 'k' ? '#ffd23f' : '#1f2937'} : Object.assign({longSleeve: false}, TEAM[it.k]);
       const k = person(kit);
@@ -448,22 +462,26 @@
     }, e => { box.dataset.st = 'err'; box.innerHTML = `<span class="pvload">${(e && e.message) || 'The pitch view could not be drawn.'} <button type="button" class="btn ghost sm pvretry">Try again</button></span>`; const b = box.querySelector('.pvretry'); if (b) b.onclick = () => { delete box.dataset.st; fill(box); }; });
   }
   const has = src => /(^|[;\n])\s*PV(\s|;|$)/.test(String(src || ''));
-  // HTML for a diagram with its pitch view switch. Shown in pitch view first when the coach turned it on.
+  // HTML for a diagram with its Top-down / 3D view switch underneath. Diagrams the coach turned the 3D view on for
+  // open in 3D; every other diagram opens top-down and builds its 3D picture only when someone asks for it.
   function wrap(svgHTML, src) {
-    if (!has(src)) return `<div class="dg">${svgHTML}</div>`;
-    const e = String(src).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
-    return `<div class="pvbar" role="group" aria-label="Diagram view"><button type="button" class="pvb" data-v="pv" aria-pressed="true">Pitch view</button><button type="button" class="pvb" data-v="td" aria-pressed="false">Top-down</button></div><div class="pvimg" data-src="${e}"></div><div class="dg">${svgHTML}</div>`;
+    const raw = String(src || '').trim();
+    if (!raw || raw === 'G') return `<div class="dg">${svgHTML}</div>`;
+    const on = has(raw), e = raw.replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+    return `<div class="pvimg" data-src="${e}"></div><div class="dg">${svgHTML}</div><div class="pvbar" role="group" aria-label="Diagram view" data-def="${on ? 'pv' : 'td'}"><button type="button" class="pvb" data-v="td" aria-pressed="${!on}">Top-down</button><button type="button" class="pvb" data-v="pv" aria-pressed="${on}">3D view</button></div>`;
   }
   function scan() {
     document.querySelectorAll('.pvbar:not([data-b])').forEach(bar => {
       bar.dataset.b = '1';
-      const host = bar.parentElement; host.classList.add('pvon');
+      const host = bar.parentElement, box = host.querySelector(':scope > .pvimg');
+      if (bar.dataset.def === 'pv') host.classList.add('pvon');
       bar.querySelectorAll('.pvb').forEach(b => b.onclick = () => {
         const on = b.dataset.v === 'pv'; host.classList.toggle('pvon', on);
         bar.querySelectorAll('.pvb').forEach(x => x.setAttribute('aria-pressed', x === b));
+        if (on && box && !box.dataset.st) fill(box);
       });
     });
-    document.querySelectorAll('.pvimg:not([data-st])').forEach(fill);
+    document.querySelectorAll('.pvon > .pvimg:not([data-st])').forEach(fill);
   }
   const start = () => { new MutationObserver(() => requestAnimationFrame(scan)).observe(document.body, {childList: true, subtree: true}); scan(); };
   if (document.body) start(); else addEventListener('DOMContentLoaded', start);
