@@ -389,7 +389,7 @@ function blockHTML(b, path, i, isGame, kind) {
     <label>${isGame ? 'Reps / rotation' : 'Reps and progressions'}<input data-p="${path}.reps" value="${esc(b.reps)}" placeholder="e.g. 3 reps each, then flip sides"></label>
     ${isGame ? `<label>Scoring<input data-p="${path}.score" value="${esc(b.score || '')}" placeholder="How the game is scored"></label>` : ''}
     <div class="plab">Coaching points</div>${cps}<button class="btn ghost sm" data-act="addi" data-p="${path}.cp">+ Add coaching point</button>
-   </div><div class="dzdg"><div class="dg">${A.diagram(b.dg || 'G', 'dz' + path).svg}</div><button class="btn" data-act="draw" data-p="${path}">${b.dg && b.dg !== 'G' ? 'Edit diagram' : 'Draw diagram'}</button>
+   </div><div class="dzdg">${A.dgBox(A.diagram(b.dg || 'G', 'dz' + path).svg, b.dg)}<button class="btn" data-act="draw" data-p="${path}">${b.dg && b.dg !== 'G' ? 'Edit diagram' : 'Draw diagram'}</button>
     <div class="dzclip">${b.vid && b.vid.url ? `<video src="${esc(b.vid.url)}" controls playsinline preload="metadata"></video><button class="btn ghost sm" data-act="rmvid" data-p="${path}">Remove video</button>`
       : `<label class="btn ghost sm">+ Add a video clip<input type="file" accept="video/*" class="dzvidin" data-vp="${path}" hidden></label><span class="small">5 seconds to 3 minutes, up to 250 MB.</span>`}<span class="status" data-vst="${path}" role="status"></span></div></div></div>
   </div>`;

@@ -1,0 +1,463 @@
+/* GK Technique: "Pitch view" — a 3D picture of a drill diagram with posed player models.
+   A diagram gets a pitch view when its source has a "PV" line (optionally "PV <kit>" for the keeper's kit colour).
+   Players can carry a pose (".set", ".w", ".divl" …) and a facing (".fg", ".fa", ".fl", ".fr") token.
+   three.js is loaded from lib/ only when a pitch view is first shown. Every picture is rendered once
+   into an image, so pages stay light and the PDF prints it like any other picture. */
+(function () {
+  const LIB = 'lib/three.min.js';
+  const KITS = {y: '#f2c230', g: '#2f9e44', o: '#f97316', p: '#ec4899', k: '#1f2937', u: '#7c3aed', c: '#06b6d4'};
+  const KIT_NAMES = {y: 'Yellow', g: 'Green', o: 'Orange', p: 'Pink', k: 'Black', u: 'Purple', c: 'Sky blue'};
+  const TEAM = {S: {sh: '#1f4fd1', pa: '#13245e', so: '#1f4fd1'}, A: {sh: '#d62828', pa: '#ffffff', so: '#d62828'}, D: {sh: '#f4f4f4', pa: '#1f2937', so: '#f4f4f4'}};
+  const POSES = {set: 'Set position', stand: 'Standing', run: 'Running', w: 'W catch (high)', bask: 'Basket catch', low: 'Low dive', div: 'Extension dive', punch: 'Punch', kick: 'Kick / strike', pass: 'Pass (side foot)', throw: 'Overarm throw', roll: 'Roll out'};
+  const SIDED = {low: 1, div: 1};
+  const ARW = {p: '#0b0f17', s: '#ff2e43', h: '#7fd8ff', r: '#ffffff', g: '#ffe14d', d: '#ffffff'};
+  const HALO = {p: '#ffffff', s: '#0b1320', h: '#0b1320', r: '#0b1320', g: '#0b1320', d: '#0b1320'};
+  const COL = {y: '#ffd23f', r: '#ef4444', b: '#3b82f6', o: '#fb923c', w: '#ffffff', g: '#22c55e', k: '#111827'};
+  let FIG = 1.3;                         // player models are drawn a little larger than life so they read at a distance
+  const OUT_W = 1500, OUT_H = 1000;
+
+  let loading = null;
+  const load = () => window.THREE ? Promise.resolve() : (loading = loading || new Promise((res, rej) => {
+    const s = document.createElement('script'); s.src = LIB; s.async = true;
+    s.onload = () => res(); s.onerror = () => { loading = null; rej(new Error('The 3D view could not load.')); };
+    document.head.appendChild(s);
+  }));
+
+  /* ---- read the diagram source ---- */
+  const isTok = x => /^\.[a-z]/i.test(x);
+  function read(src) {
+    const m = {items: [], arrows: [], field: true, full: false, kit: 'y', pv: false};
+    for (const l of String(src || '').split(/[;\n]/).map(x => x.trim()).filter(Boolean)) {
+      const t0 = l.split(/\s+/), who = (t0.find(x => x[0] === '@') || '').slice(1), toks = t0.filter(isTok).map(x => x.slice(1).toLowerCase());
+      const t = t0.filter(x => x[0] !== '@' && !isTok(x)), k = t[0], n = t.slice(1).map(Number);
+      if (k === 'PV') { m.pv = true; if (t[1] && KITS[t[1]]) m.kit = t[1]; }
+      else if (k === 'F') m.field = false;
+      else if (k === 'FULL') m.full = true;
+      else if ('psrgdh'.includes(k) && k.length === 1 && t.length >= 5) {
+        const lab = t[5] && isNaN(n[4]) ? t[5].replace(/^#/, '') : '';
+        const bend = t[5] && isNaN(n[4]) ? (t[6] !== undefined ? +t[6] : null) : (t[5] !== undefined ? n[4] : null);
+        m.arrows.push({k, x1: n[0], y1: n[1], x2: n[2], y2: n[3], lab, bend, who});
+      } else if (k === 'T') m.items.push({k, x: n[0] || 0, y: n[1] || 0, text: t.slice(3).join(' ')});
+      else if (k === 'L' || k === 'Z') m.items.push({k, x: n[0], y: n[1], x2: n[2], y2: n[3]});
+      else if (k && k.length === 1 && 'GKSADCOPMNHBQ'.includes(k)) {
+        const it = {k, x: n[0] || 0, y: n[1] || 0, a: t[3] || '', rot: n[2] || 0};
+        for (const v of toks) { if (/^f[galr]$/.test(v)) it.face = v[1]; else if (POSES[v.replace(/[lr]$/, '')] || POSES[v]) it.pose = v; }
+        m.items.push(it);
+      }
+    }
+    if (m.full) m.field = true;
+    return m;
+  }
+
+  /* ---- three.js helpers ---- */
+  let R = null;
+  const mats = {};
+  const M = c => mats[c] || (mats[c] = new THREE.MeshLambertMaterial({color: c}));
+  const B = c => mats['b' + c] || (mats['b' + c] = new THREE.MeshBasicMaterial({color: c}));
+  function mesh(geo, m, par, pos, cast = true) { const o = new THREE.Mesh(geo, m); o.castShadow = cast; if (pos) o.position.set(pos[0], pos[1], pos[2]); par.add(o); return o; }
+  function limb(par, len, r1, r2, m) {
+    const g = new THREE.Group(); par.add(g);
+    mesh(new THREE.SphereGeometry(r1, 14, 10), m, g);
+    mesh(new THREE.CylinderGeometry(r1, r2, len, 14), m, g, [0, -len / 2, 0]);
+    const end = new THREE.Group(); end.position.y = -len; g.add(end);
+    return {g, end};
+  }
+
+  /* A player model: about 1.9 units tall, facing +Z, feet on y=0 once grounded. */
+  function person(kit) {
+    const root = new THREE.Group();
+    const sh = M(kit.sh), pa = M(kit.pa), so = M(kit.so), sk = M(kit.skin || '#e0a982'), hair = M(kit.hair || '#2f2219');
+    const glove = kit.gloves ? M('#f5f5f5') : sk, cuff = kit.gloves ? M(kit.cuff || kit.sh) : sk;
+    mesh(new THREE.SphereGeometry(1, 16, 12), pa, root).scale.set(.17, .12, .12);
+    const torso = new THREE.Group(); root.add(torso);
+    mesh(new THREE.CylinderGeometry(.2, .155, .52, 16), sh, torso, [0, .28, 0]).scale.set(1, 1, .62);
+    mesh(new THREE.SphereGeometry(1, 16, 12), sh, torso, [0, .52, 0]).scale.set(.22, .07, .12);
+    mesh(new THREE.CylinderGeometry(.045, .05, .1, 10), sk, torso, [0, .6, 0]);
+    const head = new THREE.Group(); head.position.y = .64; torso.add(head);
+    mesh(new THREE.SphereGeometry(.105, 18, 14), sk, head, [0, .1, 0]).scale.set(1, 1.15, 1.05);
+    mesh(new THREE.SphereGeometry(.112, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2.1), hair, head, [0, .115, -.01]).scale.set(1, 1.05, 1.05);
+    const arm = side => {
+      const s = new THREE.Group(); s.position.set(.215 * side, .49, 0); torso.add(s);
+      const u = limb(s, .3, .058, .047, sh), f = limb(u.end, .27, .047, .04, kit.longSleeve === false ? sk : sh);
+      const hand = new THREE.Group(); f.end.add(hand);
+      if (kit.gloves) { mesh(new THREE.BoxGeometry(.105, .15, .055), glove, hand, [0, -.07, 0]); mesh(new THREE.BoxGeometry(.11, .035, .06), cuff, hand, [0, -.005, 0]); }
+      else mesh(new THREE.SphereGeometry(.045, 10, 8), sk, hand, [0, -.03, 0]);
+      return {s, u, f, hand};
+    };
+    const leg = side => {
+      const h = new THREE.Group(); h.position.set(.1 * side, -.02, 0); root.add(h);
+      const t = limb(h, .45, .088, .062, sk);
+      mesh(new THREE.CylinderGeometry(.098, .092, .16, 14), pa, h, [0, -.07, 0]);
+      const s = limb(t.end, .43, .06, .042, so);
+      mesh(new THREE.CylinderGeometry(.063, .061, .05, 12), M('#ffffff'), t.end, [0, -.06, 0]);
+      const b = new THREE.Group(); s.end.add(b);
+      mesh(new THREE.BoxGeometry(.095, .07, .26), M('#1c1c1c'), b, [0, -.03, .07]);
+      return {h, t, s, b};
+    };
+    return {root, torso, head, aL: arm(1), aR: arm(-1), lL: leg(1), lR: leg(-1)};
+  }
+
+  /* Poses. Rotations are radians on the model's joints; the model faces +Z and its own left is +X.
+     Positions come from coaching material on each technique (set position, W and basket catches,
+     collapse/low dive, extension dive, punching, kicking, side-foot pass, overarm throw, roll out). */
+  const P = {
+    stand: {torso: [.02, 0, 0], head: [0, 0, 0], hL: [0, 0, .05], hR: [0, 0, -.05], kL: .05, kR: .05, sL: [.05, 0, .14], sR: [.05, 0, -.14], fL: -.15, fR: -.15},
+    set: {torso: [.32, 0, 0], head: [-.38, 0, 0], hL: [-.55, 0, .14], hR: [-.55, 0, -.14], kL: .95, kR: .95, bL: -.4, bR: -.4, sL: [-.8, 0, .32], sR: [-.8, 0, -.32], fL: -.85, fR: -.85},
+    run: {torso: [.22, 0, 0], head: [-.2, 0, 0], hL: [-.85, 0, .04], hR: [.45, 0, -.04], kL: .9, kR: 1.25, bL: -.2, bR: .2, sL: [.65, 0, .1], sR: [-.75, 0, -.1], fL: -1.35, fR: -1.45},
+    w: {torso: [.1, 0, 0], head: [-.18, 0, 0], hL: [-.22, 0, .11], hR: [-.22, 0, -.11], kL: .42, kR: .42, bL: -.2, bR: -.2, sL: [-2.25, 0, .5], sR: [-2.25, 0, -.5], fL: -.85, fR: -.85, ball: [0, .02, .12]},
+    bask: {torso: [.38, 0, 0], head: [-.1, 0, 0], hL: [-.45, 0, .1], hR: [-.45, 0, -.1], kL: .75, kR: .75, bL: -.3, bR: -.3, sL: [-.35, 0, .18], sR: [-.35, 0, -.18], fL: -1.55, fR: -1.55, ball: [0, .1, -.02]},
+    low: {root: [0, -.1, -1.5], lift: .02, torso: [-.05, 0, 0], head: [-.15, 0, .25], hL: [0, 0, .08], hR: [-.7, 0, -.15], kL: .1, kR: 1.1, sL: [0, 0, 2.6], sR: [0, 0, -2.75], fL: 0, fR: .05, ball: [.16, .02, .05]},
+    div: {root: [0, -.15, -1.22], lift: .5, torso: [-.05, 0, 0], head: [-.1, 0, .2], hL: [0, 0, .06], hR: [-.95, 0, -.25], kL: .05, kR: 1.35, bR: -.3, sL: [0, 0, 2.95], sR: [0, 0, -2.92], fL: 0, fR: 0, ball: [.13, .04, 0]},
+    punch: {lift: .35, torso: [-.05, 0, 0], head: [-.35, 0, 0], hL: [-.15, 0, .06], hR: [-1.25, 0, -.06], kL: .35, kR: 1.6, bR: -.3, sL: [-2.95, 0, .12], sR: [-.6, 0, -.35], fL: -.05, fR: -1.3, ball: [0, .25, 0], ballHand: 'L'},
+    kick: {torso: [-.18, 0, 0], head: [.15, 0, 0], hL: [.15, 0, .06], hR: [-1.3, 0, -.04], kL: .25, kR: .25, bR: .35, sL: [-.2, 0, 1.15], sR: [.5, 0, -.9], fL: -.3, fR: -.4, ball: 'footR'},
+    pass: {torso: [.08, .2, 0], head: [.1, 0, 0], hL: [-.05, 0, .08], hR: [-.55, -1.1, -.1], kL: .35, kR: .35, sL: [-.2, 0, .75], sR: [.25, 0, -.6], fL: -.4, fR: -.4, ball: 'footR'},
+    throw: {torso: [-.12, .45, 0], head: [.05, -.35, 0], hL: [-.55, 0, .05], hR: [.35, 0, -.05], kL: .45, kR: .2, sL: [-1.3, 0, .2], sR: [-2.9, 0, -.25], fL: -.3, fR: -1.2, ball: [0, .05, -.05], ballHand: 'R'},
+    roll: {torso: [.85, .1, 0], head: [-.7, 0, 0], hL: [-1.1, 0, .06], hR: [.2, 0, -.06], kL: 1.5, kR: 1.2, bR: .5, sL: [-.45, 0, .2], sR: [-.15, 0, -.1], fL: -.15, fR: -.1, ball: [0, 0, .04], ballHand: 'R'}
+  };
+  function pose(k, name) {
+    const base = P[name] ? name : name.replace(/[lr]$/, ''), p = P[base] || P.stand, side = SIDED[base] && /r$/.test(name) ? -1 : 1;
+    const set = (o, v) => o.rotation.set(v[0], v[1], v[2]);
+    set(k.torso, p.torso || [0, 0, 0]); set(k.head, p.head || [0, 0, 0]);
+    set(k.lL.h, p.hL); set(k.lR.h, p.hR); k.lL.s.g.rotation.set(p.kL || 0, 0, 0); k.lR.s.g.rotation.set(p.kR || 0, 0, 0);
+    k.lL.b.rotation.set(p.bL || 0, 0, 0); k.lR.b.rotation.set(p.bR || 0, 0, 0);
+    set(k.aL.s, p.sL); set(k.aR.s, p.sR); k.aL.f.g.rotation.set(p.fL || 0, 0, 0); k.aR.f.g.rotation.set(p.fR || 0, 0, 0);
+    if (p.root) set(k.root, p.root);
+    return {p, side};
+  }
+
+  /* ---- scene parts ---- */
+  function stripes() {
+    const cv = document.createElement('canvas'); cv.width = 16; cv.height = 64;
+    const c = cv.getContext('2d'); c.fillStyle = '#3e8d41'; c.fillRect(0, 0, 16, 64); c.fillStyle = '#4a9a4b'; c.fillRect(0, 0, 16, 32);
+    const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.NearestFilter; return t;
+  }
+  function flat(par, pts, w, color, y, opacity) {   // a ribbon lying on the grass through the points
+    if (pts.length < 2) return;
+    const pos = [], idx = [];
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)], dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz) || 1, nx = -dz / L * w / 2, nz = dx / L * w / 2;
+      pos.push(pts[i][0] + nx, y, pts[i][1] + nz, pts[i][0] - nx, y, pts[i][1] - nz);
+      if (i) { const j = 2 * i; idx.push(j - 2, j, j - 1, j - 1, j, j + 1); }
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+    const m = new THREE.MeshBasicMaterial({color, side: THREE.DoubleSide, transparent: opacity < 1, opacity, depthWrite: opacity >= 1, polygonOffset: true, polygonOffsetFactor: -1 - y * 40});
+    const o = new THREE.Mesh(g, m); o.receiveShadow = false; par.add(o); return o;
+  }
+  function tri(par, tip, dir, len, w, color, y) {
+    const [ux, uz] = dir, nx = -uz, nz = ux, bx = tip[0] - ux * len, bz = tip[1] - uz * len;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute([tip[0], y, tip[1], bx + nx * w / 2, y, bz + nz * w / 2, bx - nx * w / 2, y, bz - nz * w / 2], 3));
+    const o = new THREE.Mesh(g, new THREE.MeshBasicMaterial({color, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 - y * 40})); par.add(o); return o;
+  }
+  const line = (par, x1, z1, x2, z2, w = .12) => flat(par, [[x1, z1], [x2, z2]], w, '#f4f7f4', .004, .82);
+  function arc(par, cx, cz, r, a0, a1, w = .12) { const pts = []; for (let i = 0; i <= 40; i++) { const a = a0 + (a1 - a0) * i / 40; pts.push([cx + Math.cos(a) * r, cz + Math.sin(a) * r]); } flat(par, pts, w, '#f4f7f4', .004, .82); }
+  function markings(S, m, ext) {
+    const g = new THREE.Group(); S.add(g);
+    const end = (z, d) => {
+      line(g, -22, z, -22, z + 18 * d); line(g, 22, z, 22, z + 18 * d); line(g, -22, z + 18 * d, 22, z + 18 * d);
+      line(g, -10, z, -10, z + 6 * d); line(g, 10, z, 10, z + 6 * d); line(g, -10, z + 6 * d, 10, z + 6 * d);
+      mesh(new THREE.CircleGeometry(.2, 20), B('#f4f7f4'), g, [0, .005, z + 12 * d], false).rotation.x = -Math.PI / 2;
+      const a = Math.acos(6 / 10); arc(g, 0, z + 12 * d, 10, d > 0 ? Math.PI / 2 - a : -Math.PI / 2 - a, d > 0 ? Math.PI / 2 + a : -Math.PI / 2 + a);
+    };
+    if (m.full) {
+      line(g, -32, 0, 32, 0); line(g, -32, 100, 32, 100); line(g, -32, 0, -32, 100); line(g, 32, 0, 32, 100); line(g, -32, 50, 32, 50);
+      arc(g, 0, 50, 10, 0, Math.PI * 2); end(0, 1); end(100, -1);
+    } else { line(g, Math.min(-40, ext[0]), 0, Math.max(40, ext[1]), 0); end(0, 1); }
+  }
+  function netTex() {
+    const cv = document.createElement('canvas'); cv.width = cv.height = 64; const c = cv.getContext('2d');
+    c.strokeStyle = 'rgba(255,255,255,.75)'; c.lineWidth = 2; c.beginPath(); for (let i = 0; i <= 64; i += 16) { c.moveTo(i, 0); c.lineTo(i, 64); c.moveTo(0, i); c.lineTo(64, i); } c.stroke();
+    const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t;
+  }
+  function goal(S, x, z, rotDeg, gw, gh, gd) {
+    const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = -rotDeg * Math.PI / 180; S.add(g);
+    const W = M('#ffffff'), r = gw > 5 ? .065 : .045;
+    mesh(new THREE.CylinderGeometry(r, r, gh, 12), W, g, [-gw / 2, gh / 2, 0]); mesh(new THREE.CylinderGeometry(r, r, gh, 12), W, g, [gw / 2, gh / 2, 0]);
+    mesh(new THREE.CylinderGeometry(r, r, gw + r * 2, 12), W, g, [0, gh, 0]).rotation.z = Math.PI / 2;
+    const thin = M('#d9d9d9'), rr = r * .5;
+    for (const sx of [-1, 1]) { mesh(new THREE.CylinderGeometry(rr, rr, gd, 8), thin, g, [sx * gw / 2, .02, -gd / 2]).rotation.x = Math.PI / 2; mesh(new THREE.CylinderGeometry(rr, rr, gd * 1.15, 8), thin, g, [sx * gw / 2, gh * .55, -gd / 2]).rotation.x = Math.PI / 2 + .55; }
+    mesh(new THREE.CylinderGeometry(rr, rr, gw, 8), thin, g, [0, .02, -gd], false).rotation.z = Math.PI / 2;
+    const tex = netTex(), nm = (rx, ry) => { const t = tex.clone(); t.needsUpdate = true; t.repeat.set(rx / .5, ry / .5); return new THREE.MeshBasicMaterial({map: t, transparent: true, side: THREE.DoubleSide, depthWrite: false}); };
+    const back = mesh(new THREE.PlaneGeometry(gw, gh * .3), nm(gw, gh * .3), g, [0, gh * .15, -gd], false);
+    const slope = Math.hypot(gd, gh * .7), sl = mesh(new THREE.PlaneGeometry(gw, slope), nm(gw, slope), g, [0, gh * .3 + gh * .35, -gd / 2], false); sl.rotation.x = -Math.atan2(gd, gh * .7);
+    for (const sx of [-1, 1]) {
+      const sh = new THREE.Shape(); sh.moveTo(0, 0); sh.lineTo(gd, 0); sh.lineTo(gd, gh * .3); sh.lineTo(0, gh); sh.lineTo(0, 0);
+      const sg = new THREE.ShapeGeometry(sh), uv = sg.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * gd, uv.getY(i) * gh);
+      const side = mesh(sg, nm(1, 1), g, [sx * gw / 2, 0, 0], false); side.rotation.y = Math.PI / 2;
+    }
+    void back;
+  }
+  function label(S, text, x, y, z, opt = {}) {
+    const fs = 64, cv = document.createElement('canvas'), c = cv.getContext('2d');
+    c.font = `700 ${fs}px Barlow, Arial, sans-serif`;
+    const w = Math.max(fs * 1.25, c.measureText(text).width + fs * .7), h = fs * 1.25;
+    cv.width = Math.ceil(w + 8); cv.height = Math.ceil(h + 8);
+    c.font = `700 ${fs}px Barlow, Arial, sans-serif`;
+    c.fillStyle = opt.bg || '#0d1726'; c.strokeStyle = opt.ring || '#ffffff'; c.lineWidth = 5;
+    const r = h / 2; c.beginPath(); c.moveTo(4 + r, 4); c.lineTo(4 + w - r, 4); c.arc(4 + w - r, 4 + r, r, -Math.PI / 2, Math.PI / 2); c.lineTo(4 + r, 4 + h); c.arc(4 + r, 4 + r, r, Math.PI / 2, Math.PI * 1.5); c.closePath(); c.fill(); c.stroke();
+    c.fillStyle = opt.color || '#ffffff'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(text, cv.width / 2, cv.height / 2 + 3);
+    const t = new THREE.CanvasTexture(cv); t.anisotropy = 4;
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({map: t, depthTest: opt.depth !== false, depthWrite: false}));
+    const sc = opt.size || .9; sp.scale.set(sc * cv.width / cv.height, sc, 1); sp.position.set(x, y, z); sp.renderOrder = 5; S.add(sp); return sp;
+  }
+  function cone(S, x, z, col) {
+    const g = new THREE.Group(); g.position.set(x, 0, z); g.scale.setScalar(1.35); S.add(g); const m = M(col);
+    mesh(new THREE.BoxGeometry(.42, .04, .42), m, g, [0, .02, 0]);
+    mesh(new THREE.ConeGeometry(.15, .42, 20), m, g, [0, .25, 0]);
+    mesh(new THREE.CylinderGeometry(.075, .1, .07, 20), M('#ffffff'), g, [0, .23, 0]);
+  }
+  function mannequin(S, x, z, face) {
+    const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = face; S.add(g); const m = M('#26364a'), d = M('#1a2533');
+    mesh(new THREE.CylinderGeometry(.03, .03, .55, 8), d, g, [0, .28, 0]);
+    mesh(new THREE.CylinderGeometry(.24, .2, .04, 20), d, g, [0, .02, 0]);
+    mesh(new THREE.BoxGeometry(.5, 1.05, .14), m, g, [0, 1.05, 0]);
+    mesh(new THREE.CylinderGeometry(.08, .08, .5, 8), m, g, [-.29, 1.25, 0]).rotation.z = .12;
+    mesh(new THREE.CylinderGeometry(.08, .08, .5, 8), m, g, [.29, 1.25, 0]).rotation.z = -.12;
+    mesh(new THREE.SphereGeometry(.15, 16, 12), m, g, [0, 1.78, 0]);
+  }
+  function hurdle(S, x, z, rot) {
+    const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = -rot * Math.PI / 180; S.add(g);
+    const o = M('#f97316'), w = M('#ffffff');
+    mesh(new THREE.BoxGeometry(1.5, .07, .05), o, g, [0, .34, 0]);
+    for (const sx of [-.78, .78]) { mesh(new THREE.BoxGeometry(.06, .38, .06), w, g, [sx, .19, 0]); mesh(new THREE.BoxGeometry(.06, .04, .4), w, g, [sx, .02, 0]); }
+  }
+  function ball(S, x, y, z) {
+    const g = new THREE.Group(); g.position.set(x, y, z); S.add(g);
+    mesh(new THREE.SphereGeometry(.15, 22, 16), M('#ffffff'), g);
+    const p = M('#2a2a2a'); for (const v of [[0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]]) { const s = mesh(new THREE.SphereGeometry(.052, 10, 8), p, g, v.map(c => c * .118), false); s.scale.set(1, 1, .45); s.lookAt(0, 0, 0); }
+    return g;
+  }
+
+  /* arrows on the grass, like the top-down diagram's */
+  function arrows(S, m, players) {
+    const near = (x, y) => players.some(p => Math.hypot(p.x - x, p.y - y) < .4);
+    const drawn = [];
+    let tags = [];
+    for (const r of m.arrows) {
+      let {x1, y1, x2, y2} = r;
+      const L0 = Math.hypot(x2 - x1, y2 - y1) || 1, ux = (x2 - x1) / L0, uy = (y2 - y1) / L0;
+      if (near(x1, y1)) { x1 += ux * .55; y1 += uy * .55; }
+      if (near(x2, y2)) { x2 -= ux * .7; y2 -= uy * .7; }
+      let bend = r.bend != null ? r.bend : r.k === 'h' ? 4 : 0;
+      if (r.bend == null && r.k !== 'h') { const tw = drawn.filter(o => Math.hypot(o[0] - r.x1, o[1] - r.y1) < 1.6 && Math.hypot(o[2] - r.x2, o[3] - r.y2) < 1.6).length; if (tw) bend = .9 * tw; }
+      drawn.push([r.x1, r.y1, r.x2, r.y2]);
+      const nx = -uy, ny = ux, cx = (x1 + x2) / 2 + nx * bend, cy = (y1 + y2) / 2 + ny * bend;
+      const Q = t => [(1 - t) ** 2 * x1 + 2 * (1 - t) * t * cx + t * t * x2, (1 - t) ** 2 * y1 + 2 * (1 - t) * t * cy + t * t * y2];
+      const L = Math.hypot(x2 - x1, y2 - y1), N = Math.max(12, Math.ceil(L * 3));
+      const pts = []; for (let i = 0; i <= N; i++) { const t = i / N; let [px, py] = Q(t); if (r.k === 'd' && t < .9) { const off = Math.sin(t * L * 2.4) * .3; px += nx * off; py += ny * off; } pts.push([px, py]); }
+      const head = .62, w = {p: .2, s: .26, h: .19, r: .15, g: .22, d: .15}[r.k], col = ARW[r.k];
+      const [ex, ey] = pts[pts.length - 1], [bx, by] = Q(1 - Math.min(.3, head / Math.max(L, .1))), dl = Math.hypot(ex - bx, ey - by) || 1, dir = [(ex - bx) / dl, (ey - by) / dl];
+      // shorten the line under the arrow head
+      let acc = 0; const body = [pts[pts.length - 1]]; for (let i = pts.length - 2; i >= 0; i--) { acc += Math.hypot(pts[i][0] - pts[i + 1][0], pts[i][1] - pts[i + 1][1]); body.unshift(pts[i]); }
+      const cut = []; acc = 0; for (let i = pts.length - 1; i > 0; i--) { acc += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); if (acc >= head * .8) { cut.push(...pts.slice(0, i)); break; } }
+      const line = cut.length > 1 ? cut : pts.slice(0, 2);
+      const dashed = r.k === 'p' || r.k === 'g' ? [.08, .34] : r.k === 'r' ? [.5, .38] : null;
+      const run = (seg, ww, c, y, op) => flat(S, seg, ww, c, y, op);
+      const pieces = [];
+      if (dashed) {
+        let d = 0, on = true, cur = [line[0]], lim = dashed[0];
+        for (let i = 1; i < line.length; i++) {
+          let a = line[i - 1], b = line[i], segL = Math.hypot(b[0] - a[0], b[1] - a[1]);
+          while (d + segL >= lim) {
+            const t = (lim - d) / segL, p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+            if (on) { cur.push(p); pieces.push(cur); }
+            cur = [p]; on = !on; segL -= lim - d; a = p; d = 0; lim = on ? dashed[0] : dashed[1];
+          }
+          d += segL; if (on) cur.push(b);
+        }
+        if (on && cur.length > 1) pieces.push(cur);
+      } else pieces.push(line);
+      for (const seg of pieces) {
+        const s2 = seg.length === 2 && dashed && dashed[0] < .1 ? [seg[0], [seg[0][0] + dir[0] * .01, seg[0][1] + dir[1] * .01]] : seg;
+        if (dashed && dashed[0] < .1) { const c0 = s2[0]; const dot = mesh(new THREE.CircleGeometry(w * .62, 14), new THREE.MeshBasicMaterial({color: col, polygonOffset: true, polygonOffsetFactor: -3}), S, [c0[0], .012, c0[1]], false); dot.rotation.x = -Math.PI / 2; const hal = mesh(new THREE.CircleGeometry(w * .95, 14), new THREE.MeshBasicMaterial({color: HALO[r.k], transparent: true, opacity: .55, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2}), S, [c0[0], .008, c0[1]], false); hal.rotation.x = -Math.PI / 2; continue; }
+        run(seg, w + .12, HALO[r.k], .007, .5); run(seg, w, col, .011, 1);
+      }
+      tri(S, [ex + dir[0] * .06, ey + dir[1] * .06], dir, head + .1, head * .95 + .1, HALO[r.k], .009);
+      tri(S, [ex, ey], dir, head, head * .82, col, .013);
+      if (r.lab) {
+        let best = null, bs = -1;
+        for (const tt of [.5, .38, .62, .28, .72]) for (const sd of [1, -1]) {
+          const [qx, qy] = Q(tt), lx = qx + nx * .95 * sd, ly = qy + ny * .95 * sd;
+          const dp = Math.min(99, ...players.map(p => Math.hypot(p.x - lx, p.y - ly))), dt = Math.min(99, ...tags.map(p => Math.hypot(p[0] - lx, p[1] - ly)));
+          const sc = Math.min(dp / 1.6, dt / 1.3, 1); if (sc > bs + 1e-6) { bs = sc; best = [lx, ly]; } if (sc >= 1) break;
+        }
+        tags.push(best);
+        label(S, r.lab, best[0], .32, best[1], {ring: col === '#0b0f17' ? '#ffffff' : col, size: .62});
+      }
+    }
+  }
+
+  /* ---- build and photograph the scene ---- */
+  function scene(src) {
+    const m = read(src);
+    const A = window.GKapp;
+    let v = A && A.diagram ? A.diagram(String(src || 'G'), 'pvfit').view : {W: 24, V: 24, top: -3, cx: 0};
+    const S = new THREE.Scene(); S.background = new THREE.Color('#9cc9e6');
+    S.add(new THREE.HemisphereLight('#ffffff', '#3d6e2f', .78));
+    const sun = new THREE.DirectionalLight('#ffffff', .8); S.add(sun); S.add(sun.target);
+    const cxw = v.cx || 0, midZ = (v.top + v.V) / 2, span = Math.max(v.W * 2, v.V - v.top);
+    sun.position.set(cxw - span * .35, span * 1.1, midZ + span * .5); sun.target.position.set(cxw, 0, midZ);
+    sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -.0005;
+    Object.assign(sun.shadow.camera, {left: -span * .9, right: span * .9, top: span * .9, bottom: -span * .9, near: 1, far: span * 4}); sun.shadow.radius = 3;
+    const grass = stripes(); grass.repeat.set(1, 400 / 6);
+    const ground = mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshLambertMaterial({map: grass}), S, [0, 0, 0], false);
+    ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true;
+    if (m.field) markings(S, m, [cxw - v.W - 30, cxw + v.W + 30]);
+    // zones and guide lines
+    for (const it of m.items) {
+      if (it.k === 'Z') {
+        const x0 = Math.min(it.x, it.x2), x1 = Math.max(it.x, it.x2), z0 = Math.min(it.y, it.y2), z1 = Math.max(it.y, it.y2);
+        const f = mesh(new THREE.PlaneGeometry(x1 - x0, z1 - z0), new THREE.MeshBasicMaterial({color: '#ffffff', transparent: true, opacity: .12, depthWrite: false}), S, [(x0 + x1) / 2, .006, (z0 + z1) / 2], false); f.rotation.x = -Math.PI / 2;
+        const edge = [[x0, z0], [x1, z0], [x1, z1], [x0, z1], [x0, z0]];
+        for (let i = 0; i < 4; i++) { const a = edge[i], b = edge[i + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]); for (let d = 0; d < L; d += .9) { const t0 = d / L, t1 = Math.min(1, (d + .5) / L); flat(S, [[a[0] + (b[0] - a[0]) * t0, a[1] + (b[1] - a[1]) * t0], [a[0] + (b[0] - a[0]) * t1, a[1] + (b[1] - a[1]) * t1]], .1, '#ffffff', .008, .75); } }
+      } else if (it.k === 'L') {
+        const L = Math.hypot(it.x2 - it.x, it.y2 - it.y) || 1;
+        for (let d = 0; d < L; d += .55) { const t0 = d / L, t1 = Math.min(1, (d + .3) / L); flat(S, [[it.x + (it.x2 - it.x) * t0, it.y + (it.y2 - it.y) * t0], [it.x + (it.x2 - it.x) * t1, it.y + (it.y2 - it.y) * t1]], .1, '#ffffff', .008, .85); }
+      }
+    }
+    if (m.full) goal(S, 0, 100, 180, 8, 8 / 3, 2);
+    const people = m.items.filter(it => 'KSAD'.includes(it.k));
+    { const xs = m.items.map(i => i.x).concat(m.arrows.flatMap(a => [a.x1, a.x2])), zs = m.items.map(i => i.y).concat(m.arrows.flatMap(a => [a.y1, a.y2]));
+      const span = xs.length ? Math.max(Math.max(...xs) - Math.min(...xs), (Math.max(...zs) - Math.min(...zs)) * 1.5) : 20;
+      FIG = 1.3 * Math.max(1, Math.min(1.6, span / 26)); }   // wider drills get slightly bigger figures so they still read
+    const keepers = people.filter(p => p.k === 'K');
+    const focus = [];
+    for (const it of m.items) {
+      switch (it.k) {
+        case 'G': goal(S, it.x, it.y, +it.a || 0, 8, 8 / 3, 2); focus.push([it.x - 4, 3.2, it.y - 2], [it.x + 4, 3.2, it.y - 2]); break;
+        case 'N': goal(S, it.x, it.y, +it.a || 0, 4, 1.3, 1.2); break;
+        case 'C': cone(S, it.x, it.y, COL[it.a] || COL.o); break;
+        case 'O': { const d = mesh(new THREE.CylinderGeometry(.24, .26, .025, 22), M(COL[it.a] || COL.y), S, [it.x, .013, it.y]); d.receiveShadow = true; break; }
+        case 'P': mesh(new THREE.CylinderGeometry(.035, .035, 1.9, 10), M('#ffd23f'), S, [it.x, .95, it.y]); mesh(new THREE.CylinderGeometry(.16, .18, .05, 16), M('#1a1a1a'), S, [it.x, .025, it.y]); focus.push([it.x, 1.9, it.y]); break;
+        case 'M': { const k = keepers[0]; mannequin(S, it.x, it.y, k ? Math.atan2(k.x - it.x, k.y - it.y) : Math.PI); focus.push([it.x, 1.9, it.y]); break; }
+        case 'H': hurdle(S, it.x, it.y, +it.a || 0); break;
+        case 'B': ball(S, it.x, .15, it.y); break;
+        case 'T': if (it.text) label(S, it.text, it.x, .6, it.y, {bg: 'rgba(11,19,32,.82)', size: .75}); break;
+        case 'Q': label(S, (it.a || '').replace(/^#/, ''), it.x, .45, it.y, {size: .7}); break;
+      }
+    }
+    // players
+    for (const it of people) {
+      const out = m.arrows.find(a => Math.hypot(a.x1 - it.x, a.y1 - it.y) < 1.6);
+      let name = it.pose;
+      if (!name) name = it.k === 'K' ? (out && out.k === 'p' ? 'pass' : out && out.k === 's' ? 'kick' : out && out.k === 'h' ? 'throw' : 'set') : out ? ({p: 'pass', s: 'kick', h: 'throw', r: 'run', d: 'run'}[out.k] || 'stand') : 'stand';
+      let yaw;
+      const tgt = (x, y) => Math.atan2(x - it.x, y - it.y);
+      if (it.face === 'g') yaw = Math.PI; else if (it.face === 'a') yaw = 0; else if (it.face === 'l') yaw = -Math.PI / 2; else if (it.face === 'r') yaw = Math.PI / 2;
+      else if (out && Math.hypot(out.x2 - it.x, out.y2 - it.y) > .5) yaw = tgt(out.x2, out.y2);
+      else if (it.k === 'K') { const inc = m.arrows.filter(a => Math.hypot(a.x2 - it.x, a.y2 - it.y) < 2.5 || Math.hypot(a.x1 - it.x, a.y1 - it.y) > 2.5).map(a => [a.x1, a.y1]); const o = people.filter(p => p !== it && p.k !== 'K').map(p => [p.x, p.y]); const pool = inc.length ? inc : o; if (pool.length) { const c = pool.reduce((s, p) => [s[0] + p[0], s[1] + p[1]], [0, 0]); yaw = tgt(c[0] / pool.length, c[1] / pool.length); } else yaw = 0; }
+      else { const k = keepers.slice().sort((a, b) => Math.hypot(a.x - it.x, a.y - it.y) - Math.hypot(b.x - it.x, b.y - it.y))[0]; yaw = k ? tgt(k.x, k.y) : Math.PI; }
+      const kit = it.k === 'K' ? {sh: KITS[m.kit] || KITS.y, pa: '#1f2937', so: KITS[m.kit] || KITS.y, gloves: true, cuff: m.kit === 'k' ? '#ffd23f' : '#1f2937'} : Object.assign({longSleeve: false}, TEAM[it.k]);
+      const k = person(kit);
+      const {p, side} = pose(k, name);
+      const holder = new THREE.Group(); holder.add(k.root); holder.scale.set(side * FIG, FIG, FIG);
+      const place = new THREE.Group(); place.add(holder); place.rotation.y = yaw; place.position.set(it.x, 0, it.y); S.add(place);
+      place.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(k.root);
+      place.position.y = -box.min.y + (p.lift || 0) * FIG;
+      place.updateMatrixWorld(true);
+      if (p.ball) {
+        const at = new THREE.Vector3();
+        if (p.ball === 'footR') { k.lR.b.getWorldPosition(at); const f = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)); at.addScaledVector(f, name === 'kick' ? .12 : .3); at.y = Math.max(.15, at.y - .05); }
+        else if (p.ballHand) { (p.ballHand === 'L' ? k.aL : k.aR).hand.getWorldPosition(at); const o = new THREE.Vector3(...p.ball).applyQuaternion(holder.getWorldQuaternion(new THREE.Quaternion())); o.x *= side; at.add(o.multiplyScalar(FIG)); }
+        else { const a = new THREE.Vector3(), b = new THREE.Vector3(); k.aL.hand.getWorldPosition(a); k.aR.hand.getWorldPosition(b); at.copy(a.add(b).multiplyScalar(.5)); const o = new THREE.Vector3(p.ball[0] * side, p.ball[1], p.ball[2]).applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw); if (p.root) o.applyAxisAngle(new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)).normalize(), 0); at.add(o.multiplyScalar(FIG)); }
+        ball(S, at.x, Math.max(.15, at.y), at.z);
+      }
+      const top = new THREE.Box3().setFromObject(place).max.y;
+      const lab = it.a || (it.k === 'K' ? 'GK' : '');
+      if (lab) label(S, lab, it.x, top + .42 * FIG, it.y, {bg: it.k === 'K' ? (KITS[m.kit] || KITS.y) : TEAM[it.k].sh, color: it.k === 'K' && 'yoc'.includes(m.kit) || it.k === 'D' ? '#111111' : '#ffffff', ring: '#ffffff', size: .48 * FIG});
+      focus.push([it.x, top + 1, it.y]);
+    }
+    arrows(S, m, people);
+    // what the camera must show: the diagram's area on the grass, plus anything standing in it
+    const xs = [], zs = [];
+    for (const it of m.items) { xs.push(it.x); zs.push(it.y); if (it.x2 != null) { xs.push(it.x2); zs.push(it.y2); } if (it.k === 'G') { xs.push(it.x - 4.5, it.x + 4.5); zs.push(it.y - 2); } }
+    for (const a of m.arrows) { xs.push(a.x1, a.x2); zs.push(a.y1, a.y2); }
+    if (!xs.length) { xs.push(cxw - v.W, cxw + v.W); zs.push(v.top, v.V); }
+    let x0 = Math.min(...xs) - 1.8, x1 = Math.max(...xs) + 1.8, z0 = Math.min(...zs) - 1.2, z1 = Math.max(...zs) + 2;
+    if (x1 - x0 < 14) { const c = (x0 + x1) / 2; x0 = c - 7; x1 = c + 7; }
+    if (z1 - z0 < 8) z1 = z0 + 8;
+    v = Object.assign({}, v, {cx: (x0 + x1) / 2, W: (x1 - x0) / 2, top: z0, V: z1});
+    for (const [x, z] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1]]) focus.push([x, 0, z]);
+    return {S, sun, focus, v};
+  }
+
+  function frame(cam, focus, v) {
+    const ELEV = .62, aspect = OUT_W / OUT_H, cxw = v.cx || 0;
+    const target = new THREE.Vector3(cxw, 0, (v.top + v.V) / 2), dir = new THREE.Vector3(0, Math.sin(ELEV), Math.cos(ELEV));
+    const pts = focus.map(p => new THREE.Vector3(p[0], p[1], p[2]));
+    const fits = (d, tg) => { cam.position.copy(tg).addScaledVector(dir, d); cam.lookAt(tg); cam.updateMatrixWorld(); cam.updateProjectionMatrix(); let b = [1, 1, -1, -1]; for (const p of pts) { const q = p.clone().project(cam); if (q.z > 1) return null; b = [Math.min(b[0], q.x), Math.min(b[1], q.y), Math.max(b[2], q.x), Math.max(b[3], q.y)]; } return b; };
+    const solve = tg => { let lo = 2, hi = 400; for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2, b = fits(mid, tg); if (b && b[0] > -.96 && b[1] > -.95 && b[2] < .96 && b[3] < .93) hi = mid; else lo = mid; } return hi; };
+    let d = solve(target);
+    for (let k = 0; k < 3; k++) {
+      const b = fits(d, target); if (!b) break;
+      const hy = Math.tan(cam.fov * Math.PI / 360) * d, hx = hy * aspect;
+      const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0), up = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
+      target.addScaledVector(right, (b[0] + b[2]) / 2 * hx).addScaledVector(new THREE.Vector3(up.x, 0, up.z).normalize(), (b[1] + b[3]) / 2 * hy / Math.sin(ELEV));
+      d = solve(target);
+    }
+    return fits(d, target);
+  }
+
+  async function render(src) {
+    await load();
+    if (!R) {
+      const cv = document.createElement('canvas'); cv.width = OUT_W; cv.height = OUT_H;
+      R = new THREE.WebGLRenderer({canvas: cv, antialias: true, preserveDrawingBuffer: true});
+      R.setPixelRatio(1); R.setSize(OUT_W, OUT_H, false); R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFSoftShadowMap;
+    }
+    const {S, focus, v} = scene(src);
+    const cam = new THREE.PerspectiveCamera(32, OUT_W / OUT_H, .1, 800);
+    const nb = frame(cam, focus, v) || [-1, -1, 1, 1];
+    S.fog = new THREE.Fog('#8fc3e8', cam.position.length() * 2.2, cam.position.length() * 4);
+    R.render(S, cam);
+    // trim empty grass above and below, keeping the picture between 3:2 and 2:1
+    let y0 = Math.max(0, Math.floor((1 - nb[3]) / 2 * OUT_H - 40)), y1 = Math.min(OUT_H, Math.ceil((1 - nb[1]) / 2 * OUT_H + 40));
+    if (y1 - y0 < OUT_W / 2) { const c = (y0 + y1) / 2; y0 = Math.max(0, Math.round(c - OUT_W / 4)); y1 = Math.min(OUT_H, y0 + OUT_W / 2); y0 = y1 - OUT_W / 2; }
+    const cut = document.createElement('canvas'); cut.width = OUT_W; cut.height = y1 - y0;
+    cut.getContext('2d').drawImage(R.domElement, 0, y0, OUT_W, y1 - y0, 0, 0, OUT_W, y1 - y0);
+    const url = cut.toDataURL('image/jpeg', .9);
+    S.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material && o.material.map) o.material.map.dispose(); });
+    return url;
+  }
+
+  /* queue: render one picture at a time, remember each */
+  const cache = new Map();
+  let chain = Promise.resolve();
+  function picture(src) {
+    const key = String(src);
+    if (!cache.has(key)) { const p = chain.then(() => render(key)); chain = p.catch(() => {}); cache.set(key, p); p.catch(() => cache.delete(key)); }
+    return cache.get(key);
+  }
+  function fill(box) {
+    if (box.dataset.st) return;
+    box.dataset.st = 'busy';
+    box.innerHTML = '<span class="pvload">Building the pitch view…</span>';
+    picture(box.dataset.src).then(url => {
+      box.innerHTML = `<img src="${url}" alt="Pitch view of the drill with player models">`;
+      box.dataset.st = 'done'; const f = box.closest('.dwrap, .dzdg'); if (f) f.classList.add('pvready');
+    }, e => { box.dataset.st = 'err'; box.innerHTML = `<span class="pvload">${(e && e.message) || 'The pitch view could not be drawn.'} <button type="button" class="btn ghost sm pvretry">Try again</button></span>`; const b = box.querySelector('.pvretry'); if (b) b.onclick = () => { delete box.dataset.st; fill(box); }; });
+  }
+  const has = src => /(^|[;\n])\s*PV(\s|;|$)/.test(String(src || ''));
+  // HTML for a diagram with its pitch view switch. Shown in pitch view first when the coach turned it on.
+  function wrap(svgHTML, src) {
+    if (!has(src)) return `<div class="dg">${svgHTML}</div>`;
+    const e = String(src).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+    return `<div class="pvbar" role="group" aria-label="Diagram view"><button type="button" class="pvb" data-v="pv" aria-pressed="true">Pitch view</button><button type="button" class="pvb" data-v="td" aria-pressed="false">Top-down</button></div><div class="pvimg" data-src="${e}"></div><div class="dg">${svgHTML}</div>`;
+  }
+  function scan() {
+    document.querySelectorAll('.pvbar:not([data-b])').forEach(bar => {
+      bar.dataset.b = '1';
+      const host = bar.parentElement; host.classList.add('pvon');
+      bar.querySelectorAll('.pvb').forEach(b => b.onclick = () => {
+        const on = b.dataset.v === 'pv'; host.classList.toggle('pvon', on);
+        bar.querySelectorAll('.pvb').forEach(x => x.setAttribute('aria-pressed', x === b));
+      });
+    });
+    document.querySelectorAll('.pvimg:not([data-st])').forEach(fill);
+  }
+  const start = () => { new MutationObserver(() => requestAnimationFrame(scan)).observe(document.body, {childList: true, subtree: true}); scan(); };
+  if (document.body) start(); else addEventListener('DOMContentLoaded', start);
+
+  window.GKPitch = {render: picture, wrap, has, read, KITS, KIT_NAMES, POSES, SIDED};
+})();

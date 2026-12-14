@@ -20,7 +20,8 @@ function diagram(src, uid, opts) {
   let V = 24, W = 24, top = -3, field = true, setW = 0, setV = 0, full = false, cx = 0, setT = 0;
   const items = [], arrows = [];
   for (const l of lines) {
-    const t0 = l.split(/\s+/), who = (t0.find(x => x[0] === '@') || '').slice(1), t = t0.filter(x => x[0] !== '@'), k = t[0], n = t.slice(1).map(Number);
+    const t0 = l.split(/\s+/), who = (t0.find(x => x[0] === '@') || '').slice(1), t = t0.filter(x => x[0] !== '@' && !/^\.[a-z]/i.test(x)), k = t[0], n = t.slice(1).map(Number);
+    if (k === 'PV') continue;
     if (k === 'V') { V = n[0]; setV = 1; }
     else if (k === 'W') { W = n[0]; setW = 1; }
     else if (k === 'TOP') { top = n[0]; setT = 1; }
@@ -138,12 +139,14 @@ function diagram(src, uid, opts) {
   return {svg: s + back + arr + front + labs + (opts && opts.overlay ? opts.overlay({X, Y, z, W, V, top}) : '') + '</svg>', used: [...new Set(arrows.map(a => a.k))], view: {W, V, top, z, cx, full}};
 }
 let uidN = 0; window.GKdiagram = diagram;
+// A diagram's picture, with the pitch view switch when the coach turned the 3D pitch view on.
+const dgBox = (svg, src) => window.GKPitch ? window.GKPitch.wrap(svg, src) : `<div class="dg">${svg}</div>`;
 const SWC = {p:'#0b0f17', s:'#e11d2e', h:'#1ea7e8', r:'#475569', g:'#c99a00', d:'#334155'};
 const swatch = k => `<svg width="28" height="10" viewBox="0 0 28 10" aria-hidden="true">${k === 'd' ? `<path d="M1 5q3 -4 6 0t6 0 6 0" stroke="${SWC.d}" stroke-width="1.6" fill="none"/>` : `<line x1="1.5" y1="5" x2="20" y2="5" stroke="${SWC[k]}" stroke-width="${k === 's' ? 2.8 : k === 'g' || k === 'p' ? 2.4 : 1.9}" stroke-linecap="round" ${k === 'r' ? 'stroke-dasharray="4 3"' : k === 'g' || k === 'p' ? 'stroke-dasharray="0.1 3.6"' : ''}/>`}<path d="M20 1.5L27 5L20 8.5z" fill="${SWC[k]}"/></svg>`;
 const dg = (src, cap, key) => {
   if (!src && !key) return '';
   const d = diagram(src || 'G', ++uidN);
-  return `<figure class="dwrap"${key ? ` data-k="${key}"` : ''}><div class="dg">${d.svg}</div>${key ? '<button class="dgedit" hidden>Edit diagram</button>' : ''}<figcaption class="leg">${d.used.map(k => `<span>${swatch(k)}${esc(ARN[k])}</span>`).join('')}</figcaption>${cap ? `<div class="dcap">${esc(cap)}</div>` : ''}</figure>`;
+  return `<figure class="dwrap"${key ? ` data-k="${key}"` : ''}>${dgBox(d.svg, src)}${key ? '<button class="dgedit" hidden>Edit diagram</button>' : ''}<figcaption class="leg">${d.used.map(k => `<span>${swatch(k)}${esc(ARN[k])}</span>`).join('')}</figcaption>${cap ? `<div class="dcap">${esc(cap)}</div>` : ''}</figure>`;
 };
 const fmt = s => esc(s).replace(/^([A-H](?:\d)?|S\d|P\d|R\d|\d)\s*[:—–-]\s/, '<span class="lbl">$1</span>');
 const steps = a => a && a.length ? `<ol class="steps">${a.map(x => `<li>${fmt(x)}</li>`).join('')}</ol>` : '';
@@ -331,6 +334,6 @@ function route(keep) {
   if (!keep) scrollTo(0, 0);
 }
 addEventListener('hashchange', route);
-window.GKapp = {card, esc, diagram, ARN, sheetHTML, bindSheet, route, rerender: () => { const y = scrollY; route(true); scrollTo(0, y); }, topic, ALL, refresh: () => { const h = location.hash.slice(1) || 'home'; if (h === 'home') landing(); else if (h === 'group' || h === 'one' || h.includes('topic-')) matrix(); else if (h.startsWith('up-')) route(); }};
+window.GKapp = {card, esc, diagram, dgBox, ARN, sheetHTML, bindSheet, route, rerender: () => { const y = scrollY; route(true); scrollTo(0, y); }, topic, ALL, refresh: () => { const h = location.hash.slice(1) || 'home'; if (h === 'home') landing(); else if (h === 'group' || h === 'one' || h.includes('topic-')) matrix(); else if (h.startsWith('up-')) route(); }};
 route();
 }

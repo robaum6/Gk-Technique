@@ -11,11 +11,13 @@ const SEQ = {L: ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'], D: ['1', '2', '3', '4'
 const nextIn = t => { const v = t.slice(2), list = t[0] === 'N' || t[0] === 'R' ? SEQ.N : /\d/.test(v) ? SEQ.D : SEQ.L, i = list.indexOf(v); return t.slice(0, 2) + list[Math.min(i + 1, list.length - 1)]; };
 
 /* ---- parse / serialize the diagram language ---- */
+const isTok = x => /^\.[a-z]/i.test(x);   // pitch view tokens on a player: .pose and .f<facing>
 function parse(src) {
-  const m = {items: [], arrows: [], field: true, full: false, view: null};
+  const m = {items: [], arrows: [], field: true, full: false, view: null, pv: null};
   for (const l of String(src || '').split(/[;\n]/).map(x => x.trim()).filter(Boolean)) {
-    const t0 = l.split(/\s+/), who = (t0.find(x => x[0] === '@') || '').slice(1), t = t0.filter(x => x[0] !== '@'), k = t[0], n = t.slice(1).map(Number);
-    if (k === 'F') m.field = false;
+    const t0 = l.split(/\s+/), who = (t0.find(x => x[0] === '@') || '').slice(1), toks = t0.filter(isTok).map(x => x.slice(1).toLowerCase()), t = t0.filter(x => x[0] !== '@' && !isTok(x)), k = t[0], n = t.slice(1).map(Number);
+    if (k === 'PV') m.pv = {kit: /^[a-z]$/.test(t[1] || '') ? t[1] : 'y'};
+    else if (k === 'F') m.field = false;
     else if (k === 'FULL') m.full = true;
     else if (k === 'W' || k === 'V' || k === 'TOP' || k === 'CX') { m.view = m.view || {}; m.view[k] = n[0]; }
     else if ('psrgdh'.includes(k) && k.length === 1 && t.length >= 5) {
@@ -24,7 +26,7 @@ function parse(src) {
       m.arrows.push({k, x1: n[0], y1: n[1], x2: n[2], y2: n[3], lab, bend, who});
     } else if (k === 'T') m.items.push({k, x: n[0] || 0, y: n[1] || 0, text: t.slice(3).join(' ')});
     else if (k === 'L' || k === 'Z') m.items.push({k, x: n[0], y: n[1], x2: n[2], y2: n[3]});
-    else if ('GKSADCOPMNHBQ'.includes(k) && k.length === 1) m.items.push({k, x: n[0] || 0, y: n[1] || 0, a: t[3] || ''});
+    else if ('GKSADCOPMNHBQ'.includes(k) && k.length === 1) { const it = {k, x: n[0] || 0, y: n[1] || 0, a: t[3] || ''}; if ('KSAD'.includes(k)) for (const v of toks) { if (/^f[galr]$/.test(v)) it.face = v[1]; else if (/^[a-z]{1,6}$/.test(v)) it.pose = v; } m.items.push(it); }
   }
   return m;
 }
@@ -32,12 +34,13 @@ function serialize(m, keepView) {
   const out = [];
   if (!m.field) out.push('F');
   if (m.full) out.push('FULL');
+  if (m.pv) out.push('PV' + (m.pv.kit && m.pv.kit !== 'y' ? ' ' + m.pv.kit : ''));
   if (keepView && m.view) for (const k of ['W', 'V', 'TOP', 'CX']) if (m.view[k] != null) out.push(k + ' ' + r1(m.view[k]));
   for (const it of m.items) {
     if (it.k === 'T') out.push(`T ${r1(it.x)} ${r1(it.y)} ${it.text.replace(/[^A-Za-z0-9 .\-]/g, '').slice(0, 30) || 'Text'}`);
     else if (it.k === 'L' || it.k === 'Z') out.push(`${it.k} ${r1(it.x)} ${r1(it.y)} ${r1(it.x2)} ${r1(it.y2)}`);
     else if (it.k === 'G' && !it.x && !it.y && !+it.a) out.push('G');
-    else out.push(`${it.k} ${r1(it.x)} ${r1(it.y)}${it.a !== '' && it.a != null ? ' ' + String(it.a).replace(/[^A-Za-z0-9.\-]/g, '').slice(0, 4) : ''}`);
+    else out.push(`${it.k} ${r1(it.x)} ${r1(it.y)}${it.a !== '' && it.a != null ? ' ' + String(it.a).replace(/[^A-Za-z0-9.\-]/g, '').slice(0, 4) : ''}${it.pose ? ' .' + it.pose : ''}${it.face ? ' .f' + it.face : ''}`);
   }
   for (const a of m.arrows) {
     let s = `${a.k} ${r1(a.x1)} ${r1(a.y1)} ${r1(a.x2)} ${r1(a.y2)}`;
@@ -76,7 +79,7 @@ function open(src, opts) {
   box.innerHTML = `<div class="edpanel">
    <div class="edtop"><h2>${esc(opts.title || 'Edit diagram')}</h2>
     <div class="edact"><button class="btn ghost" id="edundo" title="Undo (Ctrl+Z)">Undo</button><button class="btn ghost" id="edredo" title="Redo">Redo</button>${opts.onReset ? '<button class="btn ghost" id="edreset">Reset to original</button>' : ''}<button class="btn ghost" id="edcancel">Cancel</button><button class="btn pri" id="edsave">Save diagram</button></div></div>
-   <div class="edcats" role="tablist" aria-label="Tool groups"><button role="tab" data-cat="move" aria-selected="false">Move</button><button role="tab" data-cat="players" aria-selected="true">Players</button><button role="tab" data-cat="equip" aria-selected="false">Equipment</button><button role="tab" data-cat="lines" aria-selected="false">Lines</button><button role="tab" data-cat="steps" aria-selected="false">Step labels</button><button role="tab" data-cat="servers" aria-selected="false">Servers</button><button role="tab" data-cat="pitch" aria-selected="false">Pitch</button></div>
+   <div class="edcats" role="tablist" aria-label="Tool groups"><button role="tab" data-cat="move" aria-selected="false">Move</button><button role="tab" data-cat="players" aria-selected="true">Players</button><button role="tab" data-cat="equip" aria-selected="false">Equipment</button><button role="tab" data-cat="lines" aria-selected="false">Lines</button><button role="tab" data-cat="steps" aria-selected="false">Step labels</button><button role="tab" data-cat="servers" aria-selected="false">Servers</button><button role="tab" data-cat="pitch" aria-selected="false">Pitch</button>${window.GKPitch ? '<button role="tab" data-cat="pv3" aria-selected="false">3D pitch view</button>' : ''}</div>
    <div class="edtools" role="toolbar" aria-label="Add to the diagram" data-cat="players">
     <div data-g="move" class="tg"><span>Move</span><button data-tool="select" class="on">Select / move</button></div>
     <div data-g="players" class="tg"><span>Players</span>${Object.entries(PLAYERS).map(([k, n]) => `<button data-tool="${k}"><i class="ic ic-${k}"></i>${n}</button>`).join('')}</div>
@@ -85,8 +88,9 @@ function open(src, opts) {
     <div data-g="steps" class="tg tgl2"><span>Step labels</span>${['A','B','C','D','E','F','G','H'].map(l => `<button data-tool="L:${l}" class="chipl" aria-label="Step label ${l}">${l}</button>`).join('')}<i class="sep"></i>${['1','2','3','4','5','6'].map(l => `<button data-tool="L:${l}" class="chipl" aria-label="Step number ${l}">${l}</button>`).join('')}</div>
     <div data-g="servers" class="tg tgl2"><span>Server numbers</span><span class="scol"><span class="srow">${[1,2,3,4,5,6,7,8,9,10,11,12].map(n => `<button data-tool="N:S${n}" class="chips${n > 6 ? ' xs' : ''}" aria-label="Blue server S${n}">S${n}</button>`).join('')}</span><span class="srow">${[1,2,3,4,5,6,7,8,9,10,11,12].map(n => `<button data-tool="R:S${n}" class="chips red${n > 6 ? ' xs' : ''}" aria-label="Red server S${n}">S${n}</button>`).join('')}</span><button type="button" class="smore" id="edsmore" aria-expanded="false">+ More servers (S7–S12)</button></span></div>
     <div data-g="pitch" class="tg"><span>Pitch</span><span class="seg" role="radiogroup" aria-label="Pitch markings"><button data-pitch="box" role="radio">Penalty box</button><button data-pitch="full" role="radio">Full pitch</button><button data-pitch="none" role="radio">Plain grass</button></span><span class="seg zoom" aria-label="Zoom"><button id="edzout" aria-label="Zoom out" title="Zoom out">−</button><button id="edzfit" title="Fit everything">Fit</button><button id="edzin" aria-label="Zoom in" title="Zoom in">+</button></span></div>
+    ${window.GKPitch ? `<div data-g="pv3" class="tg"><span>3D pitch view</span><span class="seg" role="radiogroup" aria-label="3D pitch view"><button data-pv="on" role="radio">On</button><button data-pv="off" role="radio">Off</button></span><span class="pvkits" aria-label="Keeper kit colour">${Object.entries(window.GKPitch.KITS).map(([c, hex]) => `<button class="sw" data-kit="${c}" style="background:${hex}" aria-label="Keeper kit ${window.GKPitch.KIT_NAMES[c]}" title="Keeper kit: ${window.GKPitch.KIT_NAMES[c]}"></button>`).join('')}</span><button class="btn ghost sm" id="edpvprev">Preview 3D view</button></div>` : ''}
    </div>
-   <div class="edmain"><div class="edcanvas"><p class="edhint" id="edhint"></p><div id="edpic"></div></div><aside class="edprops" id="edprops"></aside></div>
+   <div class="edmain"><div class="edcanvas"><p class="edhint" id="edhint"></p><div id="edpic"></div><div id="edpv" hidden><div class="edpvtop"><b>3D pitch view preview</b><button class="btn ghost sm" id="edpvclose">Back to editing</button></div><div class="edpvimg"></div></div></div><aside class="edprops" id="edprops"></aside></div>
   </div>`;
   document.body.appendChild(box);
   document.body.style.overflow = 'hidden';
@@ -111,6 +115,13 @@ function open(src, opts) {
     ed.sel = null; pitchUI(); draw();
   });
   pitchUI();
+  const pvUI = () => { box.querySelectorAll('[data-pv]').forEach(b => b.setAttribute('aria-checked', (b.dataset.pv === 'on') === !!ed.m.pv)); box.querySelectorAll('[data-kit]').forEach(b => { b.classList.toggle('on', !!ed.m.pv && ed.m.pv.kit === b.dataset.kit); b.disabled = !ed.m.pv; }); const pr = box.querySelector('#edpvprev'); if (pr) pr.disabled = !ed.m.pv; };
+  ed.pvUI = pvUI;
+  box.querySelectorAll('[data-pv]').forEach(b => b.onclick = () => { push(); ed.m.pv = b.dataset.pv === 'on' ? (ed.m.pv || {kit: 'y'}) : null; pvUI(); draw(); });
+  box.querySelectorAll('[data-kit]').forEach(b => b.onclick = () => { if (!ed.m.pv) return; push(); ed.m.pv.kit = b.dataset.kit; pvUI(); draw(); });
+  const pvp = box.querySelector('#edpvprev'); if (pvp) pvp.onclick = preview3d;
+  const pvc = box.querySelector('#edpvclose'); if (pvc) pvc.onclick = () => { box.querySelector('#edpv').hidden = true; box.querySelector('#edpic').hidden = false; };
+  pvUI();
   box.querySelector('#edzin').onclick = () => zoom(0.8);
   box.querySelector('#edzout').onclick = () => zoom(1.25);
   box.querySelector('#edzfit').onclick = () => { ed.view = fitView(ed.m); ed.viewSet = 'fit'; draw(); };
@@ -138,8 +149,8 @@ function close(save) {
   if (save) opts.onSave(out);
 }
 const push = () => { ed.undo.push(JSON.stringify(ed.m)); if (ed.undo.length > 60) ed.undo.shift(); ed.redo = []; ed.dirty = true; };
-function undo() { if (!ed.undo.length) return; ed.redo.push(JSON.stringify(ed.m)); ed.m = JSON.parse(ed.undo.pop()); ed.sel = null; draw(); }
-function redo() { if (!ed.redo.length) return; ed.undo.push(JSON.stringify(ed.m)); ed.m = JSON.parse(ed.redo.pop()); ed.sel = null; draw(); }
+function undo() { if (!ed.undo.length) return; ed.redo.push(JSON.stringify(ed.m)); ed.m = JSON.parse(ed.undo.pop()); ed.sel = null; if (ed.pvUI) ed.pvUI(); draw(); }
+function redo() { if (!ed.redo.length) return; ed.undo.push(JSON.stringify(ed.m)); ed.m = JSON.parse(ed.redo.pop()); ed.sel = null; if (ed.pvUI) ed.pvUI(); draw(); }
 
 const HINTS = {select: 'Tap a player, piece of equipment or line to select it. Drag to move it. Drag empty grass to move around the pitch; use − and + to zoom.',
   line1: 'Press where the line starts and drag to where it ends. Start or finish on a player to attach the line to them.', line2: 'Now tap where the line ends.', place: 'Tap the pitch to place it.'};
@@ -378,12 +389,21 @@ function props() {
   const it = ed.m.items[s.i], name = PLAYERS[it.k] || EQUIP[it.k] || (it.k === 'Q' ? 'Step marker' : it.k === 'L' ? 'Guide line' : 'Zone');
   let f = '';
   if (PLAYERS[it.k]) f += `<label>Label<input id="pa" maxlength="4" value="${esc(it.a)}" placeholder="${it.k === 'K' ? 'GK' : it.k}"></label>`;
+  if (PLAYERS[it.k] && window.GKPitch) {
+    const PO = window.GKPitch.POSES, SD = window.GKPitch.SIDED, opts = [];
+    for (const [k, n] of Object.entries(PO)) { if (SD[k]) opts.push([k + 'l', n + ' · to their left'], [k + 'r', n + ' · to their right']); else opts.push([k, n]); }
+    f += `<div class="pvprops"><div class="plab">3D pitch view${ed.m.pv ? '' : ' <span class="small">(turn it on in the 3D pitch view tab)</span>'}</div>
+     <label>Pose<select id="ppose"><option value="">Automatic</option>${opts.map(([v, n]) => `<option value="${v}" ${it.pose === v ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
+     <label>Facing<select id="pface"><option value="">Automatic</option>${[['g', 'Towards the goal'], ['a', 'Away from the goal'], ['l', 'Left of the picture'], ['r', 'Right of the picture']].map(([v, n]) => `<option value="${v}" ${it.face === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label></div>`;
+  }
   if (it.k === 'Q') f += `<label>Step<select id="pq">${LABELS.filter(Boolean).map(l => `<option ${it.a === l ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`;
   if (it.k === 'T') f += `<label>Text<input id="pt" maxlength="30" value="${esc(it.text)}"></label>`;
   if (it.k === 'C' || it.k === 'O') f += `<div class="plab">Colour</div><div class="prow">${Object.entries(COLORS).map(([c, hex]) => `<button class="sw ${it.a === c || (!it.a && c === (it.k === 'C' ? 'o' : 'y')) ? 'on' : ''}" data-c="${c}" style="background:${hex}" aria-label="Colour ${c}"></button>`).join('')}</div>`;
   if ('NHG'.includes(it.k)) f += `<div class="plab">Rotation: ${+it.a || 0}°</div><div class="prow"><button class="btn ghost" data-r="-15">⟲ 15°</button><button class="btn ghost" data-r="15">⟳ 15°</button></div><div class="prow">${(it.k === 'N' ? [['0', 'Faces down'], ['180', 'Faces up'], ['90', 'Faces left'], ['-90', 'Faces right']] : [['0', 'Flat'], ['90', 'Upright']]).map(([v, n]) => `<button class="btn ghost" data-rs="${v}">${n}</button>`).join('')}</div>`;
   P.innerHTML = `<h3>${esc(name)}</h3>${f}<p class="small">Position: ${r1(it.x)} yd across, ${r1(it.y)} yd from the goal line.</p><div class="prow">${'KSADCOPMHBN'.includes(it.k) ? '<button class="btn ghost" id="pdup">Duplicate</button>' : ''}<button class="btn ghost danger" id="pdel">Delete</button></div>`;
   const pa = P.querySelector('#pa'); if (pa) { pa.onfocus = () => push(); pa.oninput = e => { it.a = e.target.value.replace(/[^A-Za-z0-9]/g, '').slice(0, 4); redrawPic(); }; }
+  const pp = P.querySelector('#ppose'); if (pp) pp.onchange = e => { push(); if (e.target.value) it.pose = e.target.value; else delete it.pose; draw(); };
+  const pf = P.querySelector('#pface'); if (pf) pf.onchange = e => { push(); if (e.target.value) it.face = e.target.value; else delete it.face; draw(); };
   const pq = P.querySelector('#pq'); if (pq) pq.onchange = e => { push(); it.a = e.target.value; draw(); };
   const ptx = P.querySelector('#pt'); if (ptx) { ptx.onfocus = () => push(); ptx.oninput = e => { it.text = e.target.value.replace(/[^A-Za-z0-9 .\-]/g, '').slice(0, 30); redrawPic(); }; }
   P.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { push(); it.a = b.dataset.c; draw(); });
@@ -391,6 +411,14 @@ function props() {
   P.querySelectorAll('[data-rs]').forEach(b => b.onclick = () => { push(); it.a = b.dataset.rs; draw(); });
   const dup = P.querySelector('#pdup'); if (dup) dup.onclick = () => { push(); const c = Object.assign({}, it, {x: it.x + 2, y: it.y + 1}); if (c.k === 'S') c.a = nextLabel('S'); ed.m.items.push(c); ed.sel = {t: 'i', i: ed.m.items.length - 1}; draw(); };
   P.querySelector('#pdel').onclick = del;
+}
+function preview3d() {
+  if (!ed || !ed.m.pv) return;
+  const P = ed.box.querySelector('#edpv'), img = P.querySelector('.edpvimg');
+  ed.box.querySelector('#edpic').hidden = true; P.hidden = false;
+  img.innerHTML = '<span class="pvload">Building the pitch view…</span>';
+  const src = serialize(ed.m, false) + VS();
+  window.GKPitch.render(src).then(url => { if (ed) img.innerHTML = `<img src="${url}" alt="3D pitch view preview">`; }, e => { if (ed) img.innerHTML = `<span class="pvload">${esc((e && e.message) || 'The pitch view could not be drawn.')}</span>`; });
 }
 function redrawPic() { const d = A.diagram(serialize(ed.m, false) + VS(), 'ed', {overlay}); ed.box.querySelector('#edpic').innerHTML = d.svg; }
 
