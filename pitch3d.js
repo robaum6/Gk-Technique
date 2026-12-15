@@ -9,7 +9,7 @@
   const KIT_NAMES = {y: 'Yellow', g: 'Green', o: 'Orange', p: 'Pink', k: 'Black', u: 'Purple', c: 'Sky blue'};
   const TEAM = {S: {sh: '#1f4fd1', pa: '#13245e', so: '#1f4fd1'}, A: {sh: '#d62828', pa: '#ffffff', so: '#d62828'}, D: {sh: '#f4f4f4', pa: '#1f2937', so: '#f4f4f4'}};
   const POSES = {set: 'Set position', stand: 'Standing', run: 'Running', w: 'W catch (high)', bask: 'Basket catch', low: 'Low dive', div: 'Extension dive', punch: 'Punch', kick: 'Kick / strike', spread: 'Spread / star block (1v1)', kneel: 'K-barrier / kneeling', pass: 'Pass (side foot)', lob: 'Underarm serve', throw: 'Overarm throw', roll: 'Roll out'};
-  const SIDED = {low: 1, div: 1};
+  const SIDED = {low: 1, div: 1, push: 1};
   const ARW = {p: '#0b0f17', s: '#ff2e43', h: '#7fd8ff', r: '#ffffff', g: '#ffe14d', d: '#ffffff'};
   const HALO = {p: '#ffffff', s: '#0b1320', h: '#0b1320', r: '#0b1320', g: '#0b1320', d: '#0b1320'};
   const COL = {y: '#ffd23f', r: '#ef4444', b: '#3b82f6', o: '#fb923c', w: '#ffffff', g: '#22c55e', k: '#111827'};
@@ -54,6 +54,166 @@
   const mats = {};
   const M = c => mats[c] || (mats[c] = new THREE.MeshLambertMaterial({color: c}));
   const B = c => mats['b' + c] || (mats['b' + c] = new THREE.MeshBasicMaterial({color: c}));
+
+  /* ---- motion-captured players ----
+     Players are a skinned mannequin moved by motion-capture clips (goalkeeping and football clips from Mixamo).
+     Each clip's travel across the grass is taken out of the clip and given back by the step engine, so a player's
+     spot, facing and timing still come from the drill while the body moves as a real one does.
+     If the model cannot load, the jointed figures further down are used instead. */
+  const MLIB = [['GLTFLoader', 'lib/GLTFLoader.js'], ['SkeletonUtils', 'lib/SkeletonUtils.js']], MGLB = 'lib/ybot.glb', MS = 1.9 / 1.8;
+  let MC = null, mcLoading = null;
+  const script = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
+  function loadMC() {
+    if (window.GKPV_NO_MOCAP) return Promise.resolve(null);
+    return mcLoading || (mcLoading = (async () => {
+      try {
+        for (const [k, s] of MLIB) if (!THREE[k]) await script(s);
+        const g = await new Promise((res, rej) => new THREE.GLTFLoader().load(MGLB, res, undefined, rej));
+        MC = prepMC(g);
+      } catch (e) { console.warn('Pitch view: motion-capture players unavailable, using simple figures.', e); MC = null; }
+      return MC;
+    })());
+  }
+  function prepMC(g) {
+    const clips = {}, root = {};
+    for (const c of g.animations) {
+      const tr = c.tracks.find(t => /Hips\.position$/.test(t.name));
+      if (tr) {   // keep the hips' height, take their travel out (in metres) for the engine to use
+        const n = tr.times.length, x = new Float32Array(n), z = new Float32Array(n), v = tr.values;
+        for (let i = 0; i < n; i++) { x[i] = v[i * 3] * .01; z[i] = v[i * 3 + 2] * .01; v[i * 3] = 0; v[i * 3 + 2] = 0; }
+        const cum = new Float32Array(n); for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + Math.hypot(x[i] - x[i - 1], z[i] - z[i - 1]);
+        root[c.name] = {t: tr.times, x, z, x0: x[0], z0: z[0], cum};
+      }
+      clips[c.name] = c;
+    }
+    let mesh = null; g.scene.traverse(o => { if (o.isSkinnedMesh && !mesh) mesh = o; });
+    const fp = g.scene.userData.fingerPose || ((g.parser && g.parser.json.scenes[0].extras) || {}).fingerPose || {};
+    const mc = {src: g.scene, clips, root, mesh, fp, geo: {}, mat: null};
+    mc.region = regions(mesh);
+    for (const [n, c] of Object.entries(clips)) { const r = root[n]; c.userData = {cyc: r ? r.cum[r.cum.length - 1] : 0, dir: r ? Math.atan2(r.x[r.x.length - 1] - r.x[0], r.z[r.z.length - 1] - r.z[0]) : 0}; }
+    mc.loco = LOCO.filter(c => clips[c]);
+    // the frame of the jog cycle whose stride matches a run-up clip's first frame, so a jog can hand over to it seamlessly
+    mc.match = {};
+    try {
+      const mx = new THREE.AnimationMixer(g.scene), bone = n => { let b = null; g.scene.traverse(o => { if (!b && o.name === 'mixamorig' + n) b = o; }); return b; };
+      const H = bone('Hips'), Lf = bone('LeftFoot'), Rf = bone('RightFoot'), v = new THREE.Vector3(), w = new THREE.Vector3();
+      const feat = (c, t) => { mx.stopAllAction(); const a = mx.clipAction(clips[c]); a.play(); a.time = t; mx.update(0); g.scene.updateMatrixWorld(true); H.getWorldPosition(w); return [Lf, Rf].flatMap(b => { b.getWorldPosition(v); return [v.x - w.x, v.y, v.z - w.z]; }); };
+      for (const [k, sp] of Object.entries(ACTS)) {
+        if (!sp.run) continue;
+        const f0 = feat(sp.c, sp.ts), J0 = clips.jog_forward; let best = 0, bd = 1e9;
+        for (let t = 0; t < J0.duration; t += J0.duration / 60) { const f = feat('jog_forward', t), d = f.reduce((s, x, i) => s + (x - f0[i]) ** 2, 0); if (d < bd) { bd = d; best = t; } }
+        mc.match[k] = best;
+      }
+      mx.stopAllAction(); mx.uncacheRoot(g.scene);
+    } catch (e) { mc.match = {}; }
+    return mc;
+  }
+  // where a clip's hips are on the grass at time t (metres, the clip's own frame)
+  function rootAt(c, t) {
+    const r = MC.root[c]; if (!r) return [0, 0];
+    const T = r.t, n = T.length;
+    if (t <= T[0]) return [r.x[0], r.z[0]]; if (t >= T[n - 1]) return [r.x[n - 1], r.z[n - 1]];
+    let lo = 0, hi = n - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (T[m] <= t) lo = m; else hi = m; }
+    const k = (t - T[lo]) / (T[hi] - T[lo]); return [r.x[lo] + (r.x[hi] - r.x[lo]) * k, r.z[lo] + (r.z[hi] - r.z[lo]) * k];
+  }
+  // the time in a looping clip at which its hips have travelled dist metres (wrapping round the cycle)
+  function distT(c, dist) {
+    const r = MC.root[c], cum = r.cum, n = cum.length, C = cum[n - 1] || 1;
+    let d = ((dist % C) + C) % C, lo = 0, hi = n - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (cum[m] <= d) lo = m; else hi = m; }
+    const k = cum[hi] > cum[lo] ? (d - cum[lo]) / (cum[hi] - cum[lo]) : 0; return r.t[lo] + (r.t[hi] - r.t[lo]) * k;
+  }
+  const timeD = (c, t) => { const r = MC.root[c], T = r.t; let i = 0; while (i < T.length - 1 && T[i + 1] <= t) i++; const k = i < T.length - 1 ? (t - T[i]) / (T[i + 1] - T[i]) : 0; return r.cum[i] + (i < T.length - 1 ? (r.cum[i + 1] - r.cum[i]) * k : 0); };
+  // Which part of the kit each vertex is: 0 skin, 1 shirt, 2 shorts, 3 socks, 4 boots, 5 glove, 6 glove cuff, 7 hair, 8 forearm
+  function regions(mesh) {
+    const g = mesh.geometry, pos = g.attributes.position, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, bones = mesh.skeleton.bones;
+    const bp = bones.map((b, i) => new THREE.Vector3().setFromMatrixPosition(mesh.skeleton.boneInverses[i].clone().invert()));
+    const bn = bones.map(b => b.name.replace('mixamorig', '').replace(/_\d+$/, '')), P = n => bp[Math.max(0, bn.indexOf(n))];
+    const GC = ['getX', 'getY', 'getZ', 'getW'].map(k => function (i) { return this[k](i); });
+    const u = P('Hips').y / 99.8, cm = x => x * u, out = new Uint8Array(pos.count), v = new THREE.Vector3(), d1 = new THREE.Vector3(), d2 = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) {
+      let d = 0, w = -1; for (let k = 0; k < 4; k++) { const ww = GC[k].call(sw, i); if (ww > w) { w = ww; d = GC[k].call(si, i); } }
+      v.fromBufferAttribute(pos, i).applyMatrix4(mesh.bindMatrix);
+      const n = bn[d], side = /^Left/.test(n) ? 'Left' : 'Right', base = n.replace(/^(Left|Right)/, '');
+      let r = 1;
+      if (/^(Head|Neck)/.test(n)) { const h = P('Head'); r = n !== 'Neck' && (v.y > h.y + cm(12.5) || (v.y > h.y + cm(3) && v.z < h.z - cm(2.5))) ? 7 : 0; }
+      else if (/^Hand/.test(base)) r = base === 'Hand' && v.distanceTo(P(side + 'Hand')) < cm(4) ? 6 : 5;
+      else if (base === 'ForeArm') r = 8;
+      else if (base === 'UpLeg') { const k = P(side + 'Leg'), h = P(side + 'UpLeg'); r = v.y > k.y + (h.y - k.y) * .48 ? 2 : 0; }
+      else if (base === 'Leg') r = v.y < P(side + 'Leg').y - cm(8) ? 3 : 0;
+      else if (/^(Foot|ToeBase|Toe_End)/.test(base)) r = 4;
+      else if (n === 'Hips') r = v.y > P('Hips').y + cm(7) ? 1 : 2;
+      out[i] = r;
+    }
+    return out;
+  }
+  function kitGeo(kit) {
+    const key = [kit.sh, kit.pa, kit.so, kit.gloves ? 1 : 0, kit.cuff, kit.longSleeve].join();
+    if (MC.geo[key]) return MC.geo[key];
+    const g = MC.mesh.geometry.clone(), n = MC.region.length, col = new Float32Array(n * 3), skin = kit.skin || '#e0a982';
+    const pal = [skin, kit.sh, kit.pa, kit.so, '#1c1c1c', kit.gloves ? '#f5f5f5' : skin, kit.gloves ? (kit.cuff || kit.sh) : skin, kit.hair || '#2f2219', kit.longSleeve === false ? skin : kit.sh].map(c => new THREE.Color(c));
+    for (let i = 0; i < n; i++) { const c = pal[MC.region[i]]; col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b; }
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    return MC.geo[key] = g;
+  }
+  function body(kit) {
+    const g = THREE.SkeletonUtils.clone(MC.src);
+    let mesh = null; g.traverse(o => { if (o.isSkinnedMesh && !mesh) mesh = o; });
+    mesh.geometry = kitGeo(kit);
+    mesh.material = MC.mat || (MC.mat = new THREE.MeshLambertMaterial({vertexColors: true, skinning: true}));
+    mesh.castShadow = true; mesh.frustumCulled = false;
+    const bone = {}; g.traverse(o => { if (/^mixamorig/.test(o.name) && !/_\d+$/.test(o.name)) { const n = o.name.replace('mixamorig', ''); if (!bone[n]) bone[n] = o; } });
+    for (const [n, q] of Object.entries(MC.fp)) { const b = bone[n.replace('mixamorig', '')]; if (b && q && q.length === 4) b.quaternion.fromArray(q); }
+    g.scale.multiplyScalar(MS);
+    return {root: g, mesh, bone, mixer: new THREE.AnimationMixer(g), acts: {}};
+  }
+  const IDLE = {goalkeeper_idle: 1, offensive_idle: 1};
+  // a goalkeeper's footwork in eight directions, facing the play
+  const LOCO = ['jog_forward', 'jog_forward_diagonal', 'jog_forward_diagonal_2', 'goalkeeper_sidestep', 'goalkeeper_sidestep_2', 'jog_backward', 'jog_backward_diagonal', 'jog_backward_diagonal_2'];
+  const wrapA = a => ((a + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
+  // Pose a body from layers of clips: [{c: clip, t: seconds, w: weight}]
+  function poseMC(f, S, clock) {
+    const Ls = (S && S.L && S.L.length ? S.L : [{c: 'goalkeeper_idle', t: 0, w: 1}]).filter(l => l.w > 1e-4 && MC.clips[l.c]);
+    let tot = 0; for (const l of Ls) tot += l.w;
+    const used = new Set(), seen = {};
+    for (const l of Ls) {
+      const n = seen[l.c] = (seen[l.c] || 0) + 1, key = n > 1 ? l.c + '#' + n : l.c;
+      let a = f.acts[key];
+      if (!a) { const clip = n > 1 ? (MC.clips[key] || (MC.clips[key] = MC.clips[l.c].clone())) : MC.clips[l.c]; a = f.acts[key] = f.mixer.clipAction(clip); a.play(); a.paused = true; }
+      const dur = a.getClip().duration, t = IDLE[l.c] && clock ? (l.t + clock) % dur : l.t;
+      a.enabled = true; a.setEffectiveWeight(l.w / tot); a.time = Math.max(0, Math.min(dur - 1e-3, t)); used.add(key);
+    }
+    for (const k in f.acts) if (!used.has(k)) f.acts[k].enabled = false;
+    f.mixer.update(0);
+  }
+  // still poses: the frame of a clip that shows each pose
+  const HOLD = {stand: ['offensive_idle', 0], set: ['goalkeeper_idle', 0], run: ['jog_forward', .2], w: ['goalkeeper_catch_2', .45], bask: ['goalkeeper_catch', .95],
+    lowl: ['goalkeeper_body_block', .95], lowr: ['goalkeeper_body_block_2', .9], divl: ['goalkeeper_diving_save', 1.08], divr: ['goalkeeper_diving_save_2', 1.05],
+    pushl: ['goalkeeper_diving_save', .62], pushr: ['goalkeeper_diving_save_2', .6], punch: ['goalkeeper_catch_3', 1.58], kick: ['soccer_penalty_kick', .72],
+    pass: ['kick_soccerball_2', .38], throw: ['goalkeeper_overhand_throw', 1.3], lob: ['goalkeeper_pass', 1.2], roll: ['goalkeeper_pass', 1.35],
+    spread: ['goalkeeper_body_block_3', .72], kneel: ['goalkeeper_body_block', 2.15]};
+  /* Actions, timed so the moment that matters (ts: starts, tc: touches the ball, th: where the step leaves them,
+     end: back on their feet) lines up with the ball. kz: how much of the clip's forward travel is kept.
+     fit: the sideways travel is stretched or shortened so the hands reach the ball. foot / hand: what plays it. */
+  const ACTS = {
+    divl: {c: 'goalkeeper_diving_save', ts: .42, tc: 1.05, th: 1.65, end: 3.2, kz: .45, fit: 1, gu: 1, fly: [.7, 1.4]},
+    divr: {c: 'goalkeeper_diving_save_2', ts: .4, tc: 1.02, th: 1.6, end: 3.0, kz: .45, fit: 1, gu: 1, fly: [.68, 1.3]},
+    lowl: {c: 'goalkeeper_body_block', ts: .3, tc: .86, th: 1.25, end: 2.5, kz: .6, fit: 1, gu: 1, fly: [.5, .9]},
+    lowr: {c: 'goalkeeper_body_block_2', ts: .28, tc: .8, th: 1.25, end: 2.35, kz: .6, fit: 1, gu: 1, fly: [.45, .85]},
+    spread: {c: 'goalkeeper_body_block_3', ts: .3, tc: .72, th: 1.2, end: 3.2, kz: 1, gu: 1, fly: [.45, .95]},
+    w: {c: 'goalkeeper_catch_2', ts: .05, tc: .42, th: .7},
+    high: {c: 'goalkeeper_catch_4', ts: .3, tc: .85, th: 1.3},
+    bask: {c: 'goalkeeper_catch', ts: .35, tc: .8, th: 1.25},
+    scoop: {c: 'goalkeeper_scoop', ts: .3, tc: .75, th: 1.1},
+    punch: {c: 'goalkeeper_catch_3', ts: 1.05, tc: 1.6, th: 2.05},
+    recv: {c: 'kick_soccerball', ts: .1, tc: .45, th: .56, foot: 'Left'},
+    kick: {c: 'soccer_penalty_kick', ts: .42, tc: .72, th: 1.45, foot: 'Right', run: 1},
+    pass: {c: 'kick_soccerball_2', ts: 0, tc: .38, th: .49, foot: 'Right'},
+    drop: {c: 'goalkeeper_drop_kick', ts: 1.0, tc: 2.17, th: 2.95, foot: 'Right', hand: 'Right'},
+    throw: {c: 'goalkeeper_overhand_throw', ts: .4, tc: 1.38, th: 2.0, hand: 'Right'},
+    roll: {c: 'goalkeeper_pass', ts: .4, tc: 1.32, th: 2.05, hand: 'Right'},
+    lob: {c: 'goalkeeper_pass', ts: .4, tc: 1.22, th: 1.95, hand: 'Right'}
+  };
   function mesh(geo, m, par, pos, cast = true) { const o = new THREE.Mesh(geo, m); o.castShadow = cast; if (pos) o.position.set(pos[0], pos[1], pos[2]); par.add(o); return o; }
   function limb(par, len, r1, r2, m) {
     const g = new THREE.Group(); par.add(g);
@@ -115,6 +275,7 @@
     lob: {torso: [.18, .1, 0], head: [-.25, 0, 0], hL: [-.4, 0, .05], hR: [.3, 0, -.05], kL: .4, kR: .3, bR: .2, sL: [-.35, 0, .3], sR: [-1.25, 0, -.12], fL: -.5, fR: -.25, ball: [0, -.04, .08], ballHand: 'R'},
     spread: {torso: [.3, 0, 0], head: [-.35, 0, 0], hL: [-.25, 0, .8], hR: [-.25, 0, -.8], kL: .55, kR: .55, bL: -.3, bR: -.3, sL: [-.5, 0, 1.15], sR: [-.5, 0, -1.15], fL: -.25, fR: -.25},
     kneel: {torso: [.55, 0, 0], head: [-.5, 0, 0], hL: [-1.25, 0, .12], hR: [-.05, 0, -.18], kL: 1.35, kR: 1.55, bL: -.3, bR: .6, sL: [-.55, 0, .12], sR: [-.55, 0, -.12], fL: -.55, fR: -.55, ball: [0, .02, .14]},
+    push: {root: [0, 0, -.38], torso: [.2, 0, -.1], head: [-.25, 0, .15], hL: [-.55, 0, .5], hR: [.05, 0, -.05], kL: 1.05, kR: .2, bL: -.3, bR: .3, sL: [-.7, 0, 1.7], sR: [-1.1, 0, .5], fL: -.2, fR: -.35},
     roll: {torso: [.85, .1, 0], head: [-.7, 0, 0], hL: [-1.1, 0, .06], hR: [.2, 0, -.06], kL: 1.5, kR: 1.2, bR: .5, sL: [-.45, 0, .2], sR: [-.15, 0, -.1], fL: -.15, fR: -.1, ball: [0, 0, .04], ballHand: 'R'}
   };
   function pose(k, name) {
@@ -355,14 +516,15 @@
         if (!name) name = inc.some(a => a.k === 'h') ? 'w' : inc.length ? 'set' : ballOut[0] ? ({p: 'roll', s: 'kick', h: 'throw', d: 'run'}[ballOut[0].k]) : 'set';
         const pool = inc.length ? inc.map(a => [a.x1, a.y1]) : people.filter(p => p !== it && p.k !== 'K').map(p => [p.x, p.y]);
         if (pool.length) { const c = pool.reduce((t, p) => [t[0] + p[0], t[1] + p[1]], [0, 0]); yaw = Math.atan2(c[0] / pool.length - it.x, c[1] / pool.length - it.y); } else yaw = 0;
-        // a diving keeper in the still picture dives towards where the nearest shot is going
+        // a diving keeper in the still picture faces the shooter and dives across the goal to the side the shot goes
         const dv = /^(div|low)([lr])?$/.exec(name);
         if (dv) {
           let shot = null, db = 8; for (const a of ordered) { if (from(a) || !'psh'.includes(a.k)) continue; const d = Math.hypot(a.x2 - it.x, a.y2 - it.y); if (d < db && d > .5) { db = d; shot = a; } }
           if (shot) {
-            const rx = shot.x2 - it.x, rz = shot.y2 - it.y, f0 = Math.atan2(shot.x1 - it.x, shot.y1 - it.y);
-            const yl = Math.atan2(-rz, rx), yr = Math.atan2(rz, -rx), dl = Math.abs(turn(f0, yl, 1) - f0), dr = Math.abs(turn(f0, yr, 1) - f0);
-            name = dv[1] + (dl <= dr ? 'l' : 'r'); yaw = dl <= dr ? yl : yr;
+            yaw = Math.atan2(shot.x1 - it.x, shot.y1 - it.y);
+            const rx = shot.x2 - it.x, rz = shot.y2 - it.y, lxAx = Math.cos(yaw), lzAx = -Math.sin(yaw);
+            const across = Math.abs(rx) > .3 ? Math.sign(rx) * lxAx : rx * lxAx + rz * lzAx;
+            name = dv[1] + (across > 0 ? 'l' : 'r');
           }
         }
       } else {
@@ -376,6 +538,25 @@
       else { const k = keepers.slice().sort((a, b) => Math.hypot(a.x - it.x, a.y - it.y) - Math.hypot(b.x - it.x, b.y - it.y))[0]; yaw = k ? tgt(k.x, k.y) : Math.PI; }
       const kit = it.k === 'K' ? {sh: KITS[m.kit] || KITS.y, pa: '#1f2937', so: KITS[m.kit] || KITS.y, gloves: true, cuff: m.kit === 'k' ? '#ffd23f' : '#1f2937'} : Object.assign({longSleeve: false}, TEAM[it.k]);
       if (anim) name = it.k === 'K' ? 'set' : 'stand';   // the animation starts everyone in a ready position
+      if (MC) {   // a motion-capture player, posed at the frame of a clip that shows the pose
+        const f = body(kit), holder = new THREE.Group(); holder.add(f.root); holder.scale.set(FIG, FIG, FIG);
+        const place = new THREE.Group(); place.add(holder); place.rotation.y = yaw; place.position.set(it.x, 0, it.y); S.add(place);
+        poseMC(f, J(name).S, 0); place.updateMatrixWorld(true);
+        const base = name.replace(/[lr]$/, ''), p = P[base] || P.stand, wp = (b, v = new THREE.Vector3()) => f.bone[b].getWorldPosition(v);
+        if (p.ball && !anim) {
+          let at;
+          if (p.ball === 'footR') { at = wp('RightToeBase'); const fw = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)); at.addScaledVector(fw, base === 'kick' ? .1 : .22); at.y = .15; }
+          else if (p.ballHand) at = wp((p.ballHand === 'L' ? 'Left' : 'Right') + 'HandMiddle1');
+          else at = wp('LeftHandMiddle1').add(wp('RightHandMiddle1')).multiplyScalar(.5);
+          ball(S, at.x, Math.max(.15, at.y), at.z);
+        }
+        const hd = wp("Head"), top = Math.max(hd.y + .22 * FIG, .5 * FIG);
+        const lab = it.a || (it.k === 'K' ? 'GK' : '');
+        const tag = !lab ? null : label(S, lab, hd.x, top + .42 * FIG, hd.z, {bg: it.k === 'K' ? (KITS[m.kit] || KITS.y) : TEAM[it.k].sh, color: it.k === 'K' && 'yoc'.includes(m.kit) || it.k === 'D' ? '#111111' : '#ffffff', ring: '#ffffff', size: .48 * FIG});
+        focus.push([it.x, top + 1, it.y]);
+        actors.push({it, k: null, f, holder, place, tag, lab: String(lab).toUpperCase(), isK: it.k === 'K', x: it.x, z: it.y, yaw, pose: name, home: {x: it.x, z: it.y, yaw, pose: name}});
+        continue;
+      }
       const k = person(kit);
       const {p, side} = pose(k, name);
       const holder = new THREE.Group(); holder.add(k.root); holder.scale.set(side * FIG, FIG, FIG);
@@ -435,7 +616,7 @@
     return [y0, y1];
   }
   async function render(src) {
-    await load();
+    await load(); await loadMC();
     if (!R) {
       const cv = document.createElement('canvas'); cv.width = OUT_W; cv.height = OUT_H;
       R = new THREE.WebGLRenderer({canvas: cv, antialias: true, preserveDrawingBuffer: true});
@@ -490,11 +671,27 @@
       [o.hL, o.hR] = [mir(o.hR), mir(o.hL)]; [o.sL, o.sR] = [mir(o.sR), mir(o.sL)]; o.torso = mir(o.torso); o.head = mir(o.head); o.root = mir(o.root);
       [o.kL, o.kR] = [o.kR, o.kL]; [o.bL, o.bR] = [o.bR, o.bL]; [o.fL, o.fR] = [o.fR, o.fL];
     }
+    if (MC) {   // the same pose as a frame of a motion-capture clip
+      const side = SIDED[base] ? ((/r$/.test(name) ? 1 : 0) ^ (flip ? 1 : 0) ? 'r' : 'l') : '', h = HOLD[base + side] || HOLD[base] || HOLD.stand;
+      const c = MC.clips[h[0]], t = base === 'run' && flip && c ? (h[1] + c.duration / 2) % c.duration : h[1];
+      o.S = {L: [{c: h[0], t, w: 1}]};
+    }
     return o;
+  }
+  // a frame of a clip as a pose (the jointed figure keeps a stand-in)
+  const JC = (c, t, fb) => Object.assign(J(fb || 'stand'), {S: {L: [{c, t, w: 1}]}});
+  function mixS(a, b, w) {
+    if (!a || !b) return b || a;
+    const L = [];
+    const add = (l, k) => { if (l.w * k < .004) return; const q = L.find(x => x.c === l.c && Math.abs(x.t - l.t) < 1e-3); if (q) q.w += l.w * k; else L.push({c: l.c, t: l.t, w: l.w * k}); };
+    a.L.forEach(l => add(l, 1 - w)); b.L.forEach(l => add(l, w));
+    L.sort((x, y) => y.w - x.w); return {L: L.slice(0, 4)};
   }
   function mix(a, b, w) {
     if (w <= 0) return a; if (w >= 1) return b;
-    const o = {}; for (const k of JK) o[k] = a[k].map((v, i) => v + (b[k][i] - v) * w); for (const k of JS) o[k] = a[k] + (b[k] - a[k]) * w; return o;
+    const o = {}; for (const k of JK) o[k] = a[k].map((v, i) => v + (b[k][i] - v) * w); for (const k of JS) o[k] = a[k] + (b[k] - a[k]) * w;
+    if (a.S || b.S) o.S = mixS(a.S, b.S, w);
+    return o;
   }
   function setJ(k, o) {
     const r = (g, v) => g.rotation.set(v[0], v[1], v[2]);
@@ -598,7 +795,7 @@
       if (L) return L;
       if (busy) return busy;
       busy = (async () => {
-        await load();
+        await load(); await loadMC();
         if (!RL) { RL = new THREE.WebGLRenderer({antialias: true}); RL.shadowMap.enabled = true; RL.shadowMap.type = THREE.PCFSoftShadowMap; RL.domElement.className = 'pvlive'; }
         const sc = scene(box.dataset.src, true);
         const cam = new THREE.PerspectiveCamera(32, OUT_W / OUT_H, .1, 800);
@@ -615,6 +812,12 @@
         for (const a of sc.actors) { a.home.j = J(a.home.pose); a.holder.scale.set(sc.fig, sc.fig, sc.fig); }
         for (const r of sc.m.arrows) for (const o of r._meshes || []) { const ms = o.material; if (!ms) continue; o.userData.op = ms.opacity; ms.transparent = true; }
         L = Object.assign(sc, {cam, h: y1 - y0, balls, seq: steps(sc.m), owner: null});
+        if (MC) {   // a server's first strike starts from where their run-up begins, so they stand there from the start
+          L.dry = new Set(); L.homeFix = new Map(); L.pair = null;
+          try { home(); for (const st of L.seq) plan(st)(1); } catch (e) { console.warn(e); }
+          for (const [a, h] of L.homeFix) Object.assign(a.home, {x: h.x, z: h.z, yaw: h.yaw});
+          L.dry = null; L.seq = steps(sc.m); L.pair = null; home();
+        }
         return L;
       })();
       try { return await busy; } finally { busy = null; }
@@ -629,14 +832,28 @@
     }
     const draw = () => { if (L && liveOwner === api) RL.render(L.S, L.cam); };
     const F = () => L.fig;
+    let V1 = null;
     function apply(a) {
+      if (a.f) {
+        a.place.rotation.set(0, a.yaw, 0);
+        // an idle clip's weight shifts move the hips over planted feet: give that travel back so the feet stay still
+        let ox = 0, oz = 0;
+        for (const l of (a.j.S && a.j.S.L) || []) if (IDLE[l.c] && L.clock) { const c = MC.clips[l.c], r0 = rootAt(l.c, l.t), r1 = rootAt(l.c, (l.t + L.clock) % c.duration); ox += (r1[0] - r0[0]) * l.w; oz += (r1[1] - r0[1]) * l.w; }
+        const sw = (a.j.S && a.j.S.L || []).reduce((t, l) => t + l.w, 0) || 1, ow = toW(a.yaw, ox / sw * MS * F(), oz / sw * MS * F());
+        a.place.position.set(a.x + ow[0], 0, a.z + ow[1]);
+        poseMC(a.f, a.j.S, L.clock || 0); a.place.updateMatrixWorld(true);
+        if (a.tag) { const h = a.f.bone.Head.getWorldPosition(V1 || (V1 = new THREE.Vector3())); a.tag.position.set(h.x, Math.max(h.y + .22 * F(), .5 * F()) + .42 * F(), h.z); }
+        return;
+      }
       setJ(a.k, a.j);
       a.place.rotation.set(0, a.yaw, 0); a.place.position.set(a.x, 0, a.z); a.place.updateMatrixWorld(true);
       const bx = new THREE.Box3().setFromObject(a.k.root);
       a.place.position.y = -bx.min.y + a.j.lift * F() + (a.bob || 0); a.place.updateMatrixWorld(true);
       if (a.tag) a.tag.position.set(a.x, bx.max.y - bx.min.y + a.j.lift * F() + .42 * F(), a.z);
     }
-    const hands = a => { const p = new THREE.Vector3(), q = new THREE.Vector3(); a.k.aL.hand.getWorldPosition(p); a.k.aR.hand.getWorldPosition(q); return p.add(q).multiplyScalar(.5); };
+    const bonePos = (a, b) => a.f.bone[b].getWorldPosition(new THREE.Vector3());
+    const hands = a => a.f ? bonePos(a, 'LeftHandMiddle1').add(bonePos(a, 'RightHandMiddle1')).multiplyScalar(.5) : hands0(a);
+    const hands0 = a => { const p = new THREE.Vector3(), q = new THREE.Vector3(); a.k.aL.hand.getWorldPosition(p); a.k.aR.hand.getWorldPosition(q); return p.add(q).multiplyScalar(.5); };
     const feet = (a, yaw) => new THREE.Vector3(a.x + Math.sin(yaw) * .42 * F(), .15, a.z + Math.cos(yaw) * .42 * F());
     function putBall(i, v) {   // move a ball, rolling it the way it travels
       const b = L.balls[Math.min(i, L.balls.length - 1)], last = b.userData.last;
@@ -650,7 +867,8 @@
     function home() {
       // a drill that says the goalkeeper starts on their knees starts them kneeling
       const tx = stepTexts(), first = (tx.lines.slice(0, 2).join(' ') + ' ' + (tx.setup || '')).toLowerCase(), knees = /starts? (on|from) (his |her |their |the )?knees|kneeling start|starts? kneeling/.test(first);
-      for (const a of L.actors) { Object.assign(a, a.home); a.j = knees && a.isK ? J('kneel') : a.home.j; if (knees && a.isK) a.pose = 'kneel'; a.bob = 0; apply(a); }
+      L.T0 = 0; L.clock = 0;
+      for (const a of L.actors) { Object.assign(a, a.home); a.j = knees && a.isK ? J('kneel') : a.home.j; if (knees && a.isK) a.pose = 'kneel'; a.bob = 0; a.gu = null; apply(a); }
       hideBalls(); L.owner = null;
     }
     const byWho = w => w ? L.actors.find(a => a.lab === w.toUpperCase()) : null;
@@ -661,10 +879,44 @@
       return [(r.x1 + r.x2) / 2 + nx * b, (r.y1 + r.y2) / 2 + nz * b];
     }
     const neutral = a => a.isK ? 'set' : 'stand';
+    // motion capture: a clip's travel, turned to the player's facing and scaled to the figures
+    const MSF = () => MS * F();   // metres of a clip to figure units (plan() has its own MS)
+    const toW = (yaw, lx, lz) => [lx * Math.cos(yaw) + lz * Math.sin(yaw), -lx * Math.sin(yaw) + lz * Math.cos(yaw)];
+    // a clip's travel from t0 to t, scaled to the figures; kx / kz stretch only the airborne part (fly), so planted feet never slide
+    const mcD = (c, t, t0, kx = 1, kz = 1, fly) => {
+      const a = rootAt(c, t), b = rootAt(c, t0), s = MS * F();
+      if (!fly) return [(a[0] - b[0]) * kx * s, (a[1] - b[1]) * kz * s];
+      const cl = x => Math.max(fly[0], Math.min(fly[1], x)), fa = rootAt(c, cl(t)), fb = rootAt(c, cl(t0));
+      return [(a[0] - b[0] + (kx - 1) * (fa[0] - fb[0])) * s, (a[1] - b[1] + (kz - 1) * (fa[1] - fb[1])) * s];
+    };
+    const mcAt = (m, t) => { const d = mcD(m.sp.c, t, m.sp.tc), w = toW(m.yaw, d[0], d[1]); return [m.anchor[0] + w[0], m.anchor[1] + w[1]]; };   // a striker, from where they touch the ball
+    const mcOff = (m, t) => { const d = mcD(m.sp.c, t, m.sp.ts, m.kx, m.kz, m.sp.fly); return toW(m.yaw, d[0], d[1]); };                                   // a receiver, from where they start
+    const recvKey = (pose, k, fromPose, words) => /^(div|low)[lr]$/.test(pose) || pose === 'spread' || pose === 'punch' ? pose
+      : pose === 'w' ? (k === 'h' && /high|claim|highest|above (his|her|their|the)? ?head|cross/i.test(words || '') ? 'high' : 'w') : pose === 'bask' || pose === 'kneel' ? (k === 'h' ? 'w' : k === 'p' || /roll/.test(fromPose || '') ? 'scoop' : 'bask') : 'recv';
+    // looping clips (jog, side-step) are played by distance travelled along their own stride, so planted feet stay put
+    // whatever the speed; off shifts the stride's phase (world units)
+    const jog = (dist, off = 0) => JC('jog_forward', distT('jog_forward', (dist + off) / (MS * F())), 'run');
+    // Pick the footwork clip whose direction is nearest the way they travel, and turn the body (by at most ~22°) so the
+    // clip's own travel lines up with it exactly: the planted foot then never slides. Returns the pose and the body's facing.
+    function shuffle(mv, dist, dx, dz, want, tau) {
+      const trav = Math.atan2(dx, dz), rel = wrapA(trav - want), err = c => Math.abs(wrapA(rel - MC.clips[c].userData.dir));
+      let best = MC.loco.reduce((b, c) => err(c) < err(b) ? c : b, MC.loco[0]);
+      if (mv.cl && err(mv.cl) < err(best) + .14) best = mv.cl;   // hysteresis: no flicker on the boundary
+      if (best !== mv.cl) { mv.prev = mv.cl; mv.pyaw = mv.yw; mv.cl = best; mv.sw = tau; }
+      const m = dist / (MS * F()), yaw = trav - MC.clips[best].userData.dir; mv.yw = yaw;
+      const L = [{c: best, t: distT(best, m), w: 1}];
+      let y = yaw;
+      if (mv.prev && tau - mv.sw < .2) { const w = smooth((tau - mv.sw) / .2); L[0].w = w; L.push({c: mv.prev, t: distT(mv.prev, m), w: 1 - w}); y = turn(mv.pyaw, yaw, w); }
+      return {j: Object.assign(J('set'), {S: {L}}), yaw: y};
+    }
     // Work out what every line of a step does, from where everyone is now. Returns a function of time 0..1.
     // Work out what every line of a step does, from where everyone is now. Returns a function of time 0..1.
     function plan(st) {
-      const tx = stepTexts(), was = new Map(L.actors.map(a => [a, {j: a.j, yaw: a.yaw, x: a.x, z: a.z, pose: a.pose}]));
+      for (const a of L.actors) if (a.gu) {   // motion capture: someone on the ground is planned from where they will stand up
+        const g = a.gu, d = mcD(g.c, g.end, g.t0, g.kx, g.kz), w = toW(g.yaw, d[0], d[1]);
+        Object.assign(a, {x: g.x + w[0], z: g.z + w[1], yaw: g.yaw, j: J(neutral(a)), pose: neutral(a)});
+      }
+      const tx = stepTexts(), was = new Map(L.actors.map(a => [a, {j: a.j, yaw: a.yaw, x: a.x, z: a.z, pose: a.pose, gu: a.gu}]));
       const MS = mentions(L.actors), sentences = tx.all.split(/(?<=[.!?;])\s+/);
       // the words about a line: its step's text, or for a line with no letter the sentences that name its player
       if (st.lab && !tx.m.size && tx.lines.length) {   // the steps are written without letters: pair them up in order
@@ -776,6 +1028,58 @@
           pl.carry = pl.approach && /dribbl|carr(y|ies)|runs? with|drives? (in|at|forward)|takes? (a |the )?touch/i.test(sd.get(from) || '');
           pl.spot = [sx - Math.sin(pl.fromYaw) * .42 * F(), sz - Math.cos(pl.fromYaw) * .42 * F()];
           if (pl.fromPose === 'throw' || pl.fromPose === 'lob' || pl.fromPose === 'roll') pl.spot = [sx, sz];
+          const key = pl.fromPose === 'kick' && from.isK && /volley|drop[- ]?kick|punt/i.test(sd.get(from) || '') ? 'drop' : pl.fromPose, sp = MC && ACTS[key];
+          if (sp) {   // a motion-capture strike or throw
+            const yaw = pl.fromYaw, fw = [Math.sin(yaw), Math.cos(yaw)], save = {x: from.x, z: from.z, yaw: from.yaw, j: from.j}, s0 = MSF();
+            Object.assign(from, {x: 0, z: 0, yaw, j: JC(sp.c, sp.tc)}); apply(from);
+            const toe = sp.foot ? bonePos(from, sp.foot + 'ToeBase') : null, hand = sp.hand ? bonePos(from, sp.hand + 'HandMiddle1') : null;
+            Object.assign(from, save); apply(from);
+            pl.mcF = {sp, yaw, ts: sp.ts};
+            if (sp.hand) {
+              // held in the hands (throws, rolls, drop kicks): the player starts the clip where they stand and lets go where the clip does
+              const d = mcD(sp.c, sp.ts, sp.tc), w = toW(yaw, d[0], d[1]); pl.mcF.anchor = [fe[0] - w[0], fe[1] - w[1]];
+              const c = sp.foot ? toe : hand; pl.sv = new THREE.Vector3(pl.mcF.anchor[0] + c.x + (sp.foot ? fw[0] * .12 : 0), Math.max(.15, c.y), pl.mcF.anchor[1] + c.z + (sp.foot ? fw[1] * .12 : 0));
+              pl.spot = fe.slice(); pl.approach = false; pl.path = null;
+            } else {
+              // on the ground: the kicking foot meets the ball at the start of the line
+              pl.mcF.anchor = [sx - toe.x - fw[0] * .12, sz - toe.z - fw[1] * .12];
+              const P = mcAt(pl.mcF, sp.ts); pl.spot = P;
+              const quick = dep || /one[- ]touch|first[- ]time|takes? a touch and|touch and (shoot|strike|finish|shot)|half[- ]volley|on the turn/i.test(sd.get(from) || '');
+              if (quick && sp.run) { pl.mcF.ts = .5; }   // a strike straight after a touch: no run-up of its own
+              if (sp.run && !quick) {
+                // a strike with a run-up: jog in (backing off first if there is no room) and hand over to the strike mid-stride
+                // the run comes in along the clip's own line of approach (a strike's run-up is angled), so the hand-over is seamless
+                const rv = mcD(sp.c, sp.ts + .05, sp.ts - .05), dirW = yaw + Math.atan2(rv[0], rv[1]), dw = [Math.sin(dirW), Math.cos(dirW)];
+                const RUN = 1.2, S0 = [P[0] - dw[0] * RUN, P[1] - dw[1] * RUN], along = (P[0] - fe[0]) * dw[0] + (P[1] - fe[1]) * dw[1];
+                const r0 = timeD(sp.c, sp.ts + .05) - timeD(sp.c, sp.ts - .05), vEnd = Math.max(2.5, r0 / .1 * s0);
+                const path = [];
+                // close in front of their run-up spot: step back to it first; further away: run straight in
+                const dS = Math.hypot(fe[0] - S0[0], fe[1] - S0[1]), dP = Math.hypot(P[0] - fe[0], P[1] - fe[1]) || 1;
+                const lined = along >= RUN * .6 && along / dP > .5;   // behind the run-up, roughly in line with it: run straight in
+                if (!lined) path.push({k: dS < 3.5 ? 'back' : 'walk', a: fe.slice(), b: S0});   // step back, or jog round, to the run-up spot first
+                const a = path.length ? S0 : fe.slice(); path.push({k: 'run', a, b: P});
+                for (const sg of path) {
+                  sg.len = Math.hypot(sg.b[0] - sg.a[0], sg.b[1] - sg.a[1]);
+                  if (sg.k === 'back') sg.T = Math.max(.35, 1.5 * sg.len / 3.2);
+                  else if (sg.k === 'walk') sg.T = Math.max(.4, 1.5 * sg.len / 4);
+                  else { sg.v = vEnd; sg.acc = 6; const ta = vEnd / 6, da = vEnd * ta / 2; sg.T = sg.len > da ? ta + (sg.len - da) / vEnd : Math.sqrt(2 * sg.len / 6); }   // speed up, then hold the strike's own pace
+                }
+                const run = path[path.length - 1], cyc = MC.clips.jog_forward.userData.cyc;
+                run.off = ((timeD('jog_forward', MC.match.kick || 0) - run.len / s0) % cyc + cyc) % cyc * s0;   // the jog's phase lands on the strike's first stride
+                pl.path = path; pl.approach = true;
+              } else {
+                pl.path = null; pl.approach = !quick && Math.hypot(fe[0] - P[0], fe[1] - P[1]) > 1.4;
+                if (pl.approach) pl.path = [{k: 'walk', a: fe.slice(), b: P}].map(sg => Object.assign(sg, {len: Math.hypot(sg.b[0] - sg.a[0], sg.b[1] - sg.a[1])})).map(sg => Object.assign(sg, {T: Math.max(.4, 1.6 * sg.len / 3.5)}));
+                else {   // close to the ball (or just touched it): start where they stand; the foot meets the ball where it lands
+                  const d = mcD(sp.c, pl.mcF.ts, sp.tc), w = toW(yaw, d[0], d[1]);
+                  pl.mcF.anchor = [fe[0] - w[0], fe[1] - w[1]]; pl.spot = fe.slice();
+                  pl.sv = new THREE.Vector3(pl.mcF.anchor[0] + toe.x + fw[0] * .12, .15, pl.mcF.anchor[1] + toe.z + fw[1] * .12);
+                  if (dep || quick) { const pc = dep && prevBall && prevBall.catchAt; pl.svFrom = pc ? [pc.x, pc.z] : [sx, sz]; }   // the touch rolls it into the strike
+                }
+              }
+            }
+            if (L.dry && !L.dry.has(from) && !dep && !moves.some(m => m.a === from) && sp.run && pl.path) { const sg = pl.path[0], h = sg.k === 'run' ? sg.a : sg.b, rs = pl.path[pl.path.length - 1]; L.homeFix.set(from, {x: h[0], z: h[1], yaw: Math.atan2(rs.b[0] - rs.a[0], rs.b[1] - rs.a[1])}); }
+          }
         }
         if (to) {
           busy.add(to);
@@ -813,22 +1117,42 @@
               : cue === 'auto' || byHand ? (wide ? 'low' + side : 'bask') : 'stand';   // a pass to feet is taken on the feet
             pl.cue = cue || '';
             if (/^(div|low)[lr]$/.test(pl.toPose)) {
-              // a dive goes towards where the ball is heading: turn the body so that the diving side points at it,
-              // keeping the chest as square to the shooter as possible (the side that needs the smaller turn)
-              const yl = Math.atan2(-rz, rx), yr = Math.atan2(rz, -rx), dl = Math.abs(turn(pl.toYaw, yl, 1) - pl.toYaw), dr = Math.abs(turn(pl.toYaw, yr, 1) - pl.toYaw);
-              const useL = dl <= dr; pl.toPose = pl.toPose.slice(0, -1) + (useL ? 'l' : 'r'); pl.toYaw = useL ? yl : yr;
+              // A save dive: square to the shooter, sideways across the goal towards the side the ball is going.
+              // Which side comes from where the ball goes ACROSS the goal (left or right of the keeper), not from
+              // the end of the line, which is often behind the keeper at the post.
+              const lxAx = Math.cos(pl.toYaw), lzAx = -Math.sin(pl.toYaw);   // the keeper's own left, on the grass
+              const across = Math.abs(rx) > .3 ? Math.sign(rx) * lxAx : lx;  // the goal line runs along x
+              pl.toPose = pl.toPose.slice(0, -1) + (across > 0 ? 'l' : 'r');
+              pl.diveAx = across > 0 ? [lxAx, lzAx] : [-lxAx, -lzAx];
             }
             const reach = /^(div|low)/.test(pl.toPose) ? Math.max(0, d - .9 * F()) : pl.toPose === 'spread' || pl.toPose === 'kneel' ? Math.min(2.5, d * .7) : pl.toPose === 'stand' ? Math.max(0, d - .5) : Math.min(1.2, d * .6);
             pl.off = [rx / d * reach, rz / d * reach];
+            if (pl.diveAx) { const k = (/^div/.test(pl.toPose) ? .7 : .4) * F(); pl.off = [pl.diveAx[0] * k, pl.diveAx[1] * k]; }   // a dive pushes off sideways, not back to the post
             if (pl.toPose !== 'stand') {
               const save = {x: to.x, z: to.z, yaw: to.yaw, j: to.j};
             void 0;
               Object.assign(to, {x: e[0] + pl.off[0], z: e[1] + pl.off[1], yaw: pl.toYaw, j: J(pl.toPose)}); apply(to);
               pl.catchAt = hands(to);
+              if (pl.diveAx) { pl.catchAt.x += pl.diveAx[0] * .16; pl.catchAt.z += pl.diveAx[1] * .16; pl.catchAt.y = Math.max(.16, pl.catchAt.y); }
               Object.assign(to, save); apply(to);
             }
           } else { pl.toPose = 'stand'; pl.off = [0, 0]; }
           pl.toJ = J(pl.toPose);
+          const spR = MC && ACTS[recvKey(pl.toPose, r.k, pl.fromPose, (from ? sd.get(from) || '' : '') + ' ' + (sd.get(to) || ''))];
+          if (spR) {   // motion capture: the clip's own dive, catch or touch, timed to the ball
+            const rmv = moves.find(q => q.a === to && q.run), yaw = rmv ? Math.atan2(rmv.r.x2 - rmv.r.x1, rmv.r.y2 - rmv.r.y1) : pl.toYaw, m = {sp: spR, kx: 1, kz: spR.kz != null ? spR.kz : 1, yaw}, save = {x: to.x, z: to.z, yaw: to.yaw, j: to.j};
+            const at = t => { const o = mcOff(m, t); Object.assign(to, {x: e[0] + o[0], z: e[1] + o[1], yaw, j: JC(spR.c, t)}); apply(to); };
+            const latAx = [Math.cos(yaw), -Math.sin(yaw)], lat = (r.x2 - e[0]) * latAx[0] + (r.y2 - e[1]) * latAx[1];
+            if (spR.fit) {   // stretch or shorten the dive so the hands get to the ball
+              at(spR.tc); const h = hands(to), hl = (h.x - e[0]) * latAx[0] + (h.z - e[1]) * latAx[1], fl = mcD(spR.c, spR.tc, spR.ts, 2, 1, spR.fly)[0] - mcD(spR.c, spR.tc, spR.ts, 1, 1, spR.fly)[0];
+              if (Math.abs(fl) > .05) m.kx = Math.max(.35, Math.min(1.35, 1 + (lat - hl) / fl));
+            }
+            at(spR.tc);
+            if (spR.foot) { const v = bonePos(to, spR.foot + 'ToeBase'); v.x += Math.sin(yaw) * .14; v.z += Math.cos(yaw) * .14; v.y = .15; pl.catchAt = v; }
+            else { pl.catchAt = hands(to); pl.catchAt.y = Math.max(.15, pl.catchAt.y); }
+            pl.off = mcOff(m, spR.th); pl.mc = m; pl.diveAx = null;
+            Object.assign(to, save); apply(to);
+          }
           ends.set(to, [e[0] + pl.off[0], e[1] + pl.off[1]]);
         }
         plans.push(pl);
@@ -840,6 +1164,17 @@
         if (mv.a.isK && !plans.some(p => p.to === mv.a)) { const c = saveCue(mv.said.get(mv.a)); if (c === 'spread' || c === 'kneel') mv.endPose = c; }
         log.moves.push({who: mv.a.lab, line: mv.r.k, ends: mv.endPose || '', order: mv.ph + 1});
       }
+      if (MC) {   // bodies never overlap: a run that would end inside someone stops just short of them
+        const gap = 1.05 * F() / 1.3;
+        for (const mv of moves) {
+          if (mv.a.isK || mv.synthetic) continue;
+          const others = L.actors.filter(o => o !== mv.a).map(o => ends.get(o) || [o.x, o.z]), Q0 = mv.Q, bad = k => { const q = Q0(k); return others.some(o => Math.hypot(q[0] - o[0], q[1] - o[1]) < gap); };
+          if (!bad(1)) continue;
+          let lo = 0, hi = 1; for (let i = 0; i < 20; i++) { const m = (lo + hi) / 2; if (bad(m)) hi = m; else lo = m; }
+          const k = Math.max(.05, lo); mv.Q = t => Q0(t * k); mv.len *= k; ends.set(mv.a, Q0(k));
+        }
+      }
+      if (L.dry) { for (const mv of moves) L.dry.add(mv.a); for (const p of plans) { if (p.from) L.dry.add(p.from); if (p.to) L.dry.add(p.to); } }
       L.lastLog = log;
       const relax = L.actors.filter(a => !busy.has(a) && ACT[a.pose]);
       const last = plans.slice().sort((x, y) => y.ph - x.ph)[0];
@@ -848,12 +1183,14 @@
       // runs ~5 yd/s, dribbles ~4, a goalkeeper's shuffle ~3; passes ~10, shots ~17, served and crossed balls ~9,
       // rolls and underarm serves ~7, throws ~12. A strike takes 0.3 s to wind up.
       const BV = {pass: 10, kick: 17, throw: 12, roll: 7, lob: 7};
-      for (const mv of moves) { mv.dur = Math.max(.5, mv.len / (mv.run ? (mv.r.k === 'd' ? 4 : 5) : 3)); mv.start = mv.start || 0; }
+      const GROUND = /^(low|div|spread|kneel)/;
+      for (const mv of moves) { mv.dur = Math.max(.5, mv.len / (mv.run ? (mv.r.k === 'd' ? (MC ? 3.6 : 4) : (MC ? 4.3 : 5)) : 3)); mv.start = mv.start || 0; mv.up = !MC && GROUND.test(was.get(mv.a).pose || '') ? .45 : 0; mv.dur += mv.up; }
       for (const p of plans) {
         p.start = p.start || 0;
         const v = p.r.k === 'h' ? (p.fromPose === 'throw' ? 12 : p.fromPose === 'lob' ? 7 : 9) : p.r.k === 's' ? 17 : (BV[p.fromPose] || 10);
-        p.tf = Math.max(.4, p.len / v); p.tw = p.from ? .3 : 0;
-        p.ta = p.from && p.approach ? Math.hypot(p.spot[0] - p.from.x, p.spot[1] - p.from.z) / 5 : 0;
+        p.tf = Math.max(.4, p.len / v); p.tw = p.mcF ? p.mcF.sp.tc - p.mcF.ts : p.from ? .3 : 0;
+        if (p.mc) { const sp = p.mc.sp; p.mc.spd = Math.max(1, Math.min(1.7, (sp.tc - sp.ts) / (p.tf + .1))); }
+        p.ta = p.path ? p.path.reduce((t, sg) => t + sg.T, 0) : p.from && p.approach ? Math.hypot(p.spot[0] - p.from.x, p.spot[1] - p.from.z) / 5 : 0;
         p.dur = p.ta + p.tw + p.tf;
       }
       const ofItem = it => it.mv || it.pl;
@@ -866,19 +1203,26 @@
       for (const mv of moves) {   // a goalkeeper closing down to smother or block arrives with the attacker's dribble or run
         if (!mv.endPose) continue;
         const att = moves.filter(m => m !== mv && !m.a.isK && (m.r.k === 'd' || m.r.k === 'r'));
-        if (att.length) { const e = Math.max(...att.map(m => m.start + m.dur)); mv.start = Math.max(mv.start, e - mv.dur); }
+        const sp = MC && ACTS[mv.endPose];
+        if (att.length) { const e = Math.max(...att.map(m => m.start + m.dur)); mv.start = Math.max(mv.start, e - mv.dur - (sp ? sp.tc - sp.ts : 0)); }
       }
       for (const p of plans) {
         const mv = p.to && moves.find(m => m.a === p.to);
         if (!mv) continue;
         if (!mv.run) {   // a goalkeeper moving for the ball is set just before it arrives
-          const arrive = Math.max(p.start + p.dur, mv.start + mv.dur + .15); p.start = arrive - p.dur;
+          const arrive = Math.max(p.start + p.dur, mv.start + mv.dur + (p.mc ? (p.mc.sp.tc - p.mc.sp.ts) / p.mc.spd : .15)); p.start = arrive - p.dur;   // motion capture: set when the dive or catch starts
         } else {         // a runner arrives with the ball
           const T = Math.max(mv.start + mv.dur, p.start + p.dur); mv.start = T - mv.dur; p.start = T - p.dur;
         }
       }
       order();
-      const total = Math.max(.6, ...moves.map(m => m.start + m.dur), ...plans.map(p => p.start + p.dur + .15));
+      // motion capture: anyone still on the ground from the last step gets up first, and the step waits for them
+      const ups = MC ? L.actors.filter(a => was.get(a).gu) : [];
+      const pre = Math.max(0, ...ups.map(a => { const g = was.get(a).gu; return (g.end - g.t0) / 1.25; }));
+      if (pre) { for (const mv of moves) mv.start += pre; for (const p of plans) p.start += pre; }
+      const idle = L.actors.filter(a => !busy.has(a) && !relax.includes(a) && !ups.includes(a));
+      const after = p => Math.max(p.mc ? p.start + p.dur + Math.max((p.mc.sp.th - p.mc.sp.tc) / p.mc.spd, p.toPose === 'punch' ? 1.4 : 0) : p.start + p.dur + .15, p.mcF ? p.start + p.ta + p.tw + p.mcF.sp.th - p.mcF.sp.tc : 0);
+      const total = Math.max(.6, pre, ...moves.map(m => m.start + m.dur + (MC && m.endPose && ACTS[m.endPose] ? ACTS[m.endPose].th - ACTS[m.endPose].ts : 0)), ...plans.map(after));
       const loc = (tau, o) => clamp((tau - o.start) / o.dur);
       plans.forEach((p, k) => { if (log.balls[k]) log.balls[k].time = [p.start, p.start + p.ta + p.tw, p.start + p.dur].map(v => +v.toFixed(2)); });
       moves.forEach((m, k) => { if (log.moves[k]) log.moves[k].time = [m.start, m.start + m.dur].map(v => +v.toFixed(2)); });
@@ -886,67 +1230,162 @@
       hideBalls();
       const f = t => {
         const tau = t * total;
-        for (const a of relax) { const w = smooth(clamp(tau / .4)); a.j = mix(was.get(a).j, J(neutral(a)), w); if (t >= 1) a.pose = neutral(a); apply(a); }
+        L.clock = (L.T0 || 0) + tau;
+        for (const a of relax) { if (tau < pre && ups.includes(a)) continue; const w = smooth(clamp(tau / .4)); a.j = mix(was.get(a).j, J(neutral(a)), w); if (t >= 1) a.pose = neutral(a); apply(a); }
+        for (const a of ups) {   // getting up from the ground, as the clip does it
+          const g = was.get(a).gu; if (tau >= pre && a.gu === g) a.gu = null;
+          if (tau >= pre && busy.has(a)) continue;
+          const tt = Math.min(g.end, g.t0 + tau * 1.25), d = mcD(g.c, tt, g.t0, g.kx, g.kz), w = toW(g.yaw, d[0], d[1]);
+          a.x = g.x + w[0]; a.z = g.z + w[1]; a.yaw = g.yaw;
+          a.j = mix(JC(g.c, tt), J(neutral(a)), smooth(clamp((tt - g.end + .3) / .3))); if (tt >= g.end - .15) a.pose = neutral(a);
+          apply(a);
+        }
+        for (const a of idle) apply(a);
+        for (const a of busy) if (!ups.includes(a)) apply(a);   // players waiting for their part keep breathing, not frozen
         for (const mv of moves) {
           if (tau < mv.start) continue;
-          const lt = loc(tau, mv);
-          const a = mv.a, e = ease(lt), [x, z] = mv.Q(e), w0 = mv.j0 || (mv.j0 = a.j);
+          if (mv.up && tau < mv.start + mv.up) {   // getting up from the ground before moving
+            const a = mv.a, w = smooth(clamp((tau - mv.start) / mv.up)); a.j = mix(was.get(a).j, J('set'), w); a.pose = w > .5 ? 'set' : a.pose; apply(a); continue;
+          }
+          const lt = mv.up ? clamp((tau - mv.start - mv.up) / (mv.dur - mv.up)) : loc(tau, mv);
+          const a = mv.a, e = ease(lt), [x, z] = mv.Q(e), w0 = mv.j0 || (mv.j0 = mv.up ? J('set') : a.j);
           a.x = x; a.z = z;
           if (mv.run) {
             const [x2, z2] = mv.Q(Math.min(1, e + .03)); if (Math.hypot(x2 - x, z2 - z) > 1e-4) a.yaw = turn(a.yaw, Math.atan2(x2 - x, z2 - z), lt < .15 ? .35 : 1);
-            const phase = mv.len * e / (1.05 * F() / 1.3) * Math.PI, stride = mix(J('run'), J('run', true), .5 + .5 * Math.sin(phase));
-            const inw = smooth(clamp(lt / .12)), outw = smooth(clamp((1 - lt) / .14));
-            a.j = mix(lt < .5 ? w0 : J('stand'), stride, lt < .5 ? inw : outw); a.bob = .05 * F() * Math.abs(Math.sin(phase)) * Math.min(inw, outw);
+            const phase = mv.len * e / (1.05 * F() / 1.3) * Math.PI, stride = MC ? jog(mv.len * e) : mix(J('run'), J('run', true), .5 + .5 * Math.sin(phase));
+            const inw = smooth(clamp(MC ? (tau - mv.start) / .3 : lt / .12)), outw = smooth(clamp(MC ? (mv.start + mv.dur - tau) / .25 : (1 - lt) / .14));
+            a.j = mix(lt < .5 ? w0 : J('stand'), stride, lt < .5 ? inw : outw); a.bob = MC ? 0 : .05 * F() * Math.abs(Math.sin(phase)) * Math.min(inw, outw);
             a.pose = lt < 1 ? 'run' : 'stand'; if (lt >= 1) { a.j = J('stand'); a.bob = 0; }
+          } else if (MC) {   // a goalkeeper's footwork: side-steps, or jogs forwards or back, and set again on arrival
+            const [x2, z2] = mv.Q(Math.min(1, e + .02)), [x0, z0] = mv.Q(Math.max(0, e - .02));
+            if (mv.dir == null || Math.hypot(x2 - x0, z2 - z0) > 1e-3) mv.dir = [x2 - x0, z2 - z0];
+            if (mv.y0 == null) mv.y0 = a.yaw;
+            // where they want to face: the ball's source if it comes to them, else the play
+            const kp = plans.find(q => q.to === a); let want = kp ? kp.toYaw : null;
+            if (want == null) { let tg = L.owner && !L.owner.isK ? L.owner : null, db = 1e9; if (!tg) for (const o of L.actors) if (!o.isK) { const d = Math.hypot(o.x - a.x, o.z - a.z); if (d < db) { db = d; tg = o; } } want = tg ? Math.atan2(tg.x - a.x, tg.z - a.z) : mv.y0; }
+            const sh = shuffle(mv, mv.len * e, mv.dir[0], mv.dir[1], want, tau), win = smooth(clamp((tau - mv.start) / .3)), wout = smooth(clamp((tau - (mv.start + mv.dur - .25)) / .25));
+            a.j = mix(mix(w0, sh.j, win), J('set'), wout); a.yaw = turn(turn(mv.y0, sh.yaw, win), want, wout); a.pose = 'set';
+            const sp = mv.endPose && ACTS[mv.endPose];
+            if (sp) {   // ends in a spread or block, timed to when they get there
+              const tt = sp.ts + (tau - (mv.start + mv.dur));   // the block starts as they arrive
+              if (tt > sp.ts) {
+                if (mv.ayaw == null) mv.ayaw = a.yaw;
+                const t2 = Math.min(tt, sp.th), w = smooth(clamp((t2 - sp.ts) / .15)), m = {sp, kx: .45, kz: sp.kz != null ? sp.kz : 1, yaw: mv.ayaw}, o = mcOff(m, t2);
+                a.x += o[0]; a.z += o[1]; a.yaw = mv.ayaw; a.j = mix(a.j, JC(sp.c, t2), w); if (w > .5) a.pose = mv.endPose;
+                // a smother wins the ball: from the touch on, the attacker's ball is in the goalkeeper's hands
+                const dr = moves.find(q => q.r.k === 'd' && !q.a.isK);
+                if (dr && tt >= sp.tc) { if (!mv.won) mv.won = {from: L.balls[0].position.clone(), t: tau}; mv.wonBall = true; }
+                if (sp.gu && tt >= sp.th - 1e-3) a.gu = {c: sp.c, t0: sp.th, end: sp.end, kx: 1, kz: 1, yaw: m.yaw, x: a.x, z: a.z};
+              }
+            } else if (mv.endPose) { const w = smooth(clamp((lt - .6) / .4)); a.j = mix(a.j, J(mv.endPose), w); if (w > .5) a.pose = mv.endPose; }
           } else {
             const phase = mv.len * e / .55 * Math.PI;   // a goalkeeper shuffles: stays set, with small quick steps
             a.j = mix(w0, J('set'), smooth(clamp(lt / .2))); a.bob = .03 * F() * Math.abs(Math.sin(phase)) * (lt < 1 ? 1 : 0); a.pose = 'set';
             if (mv.endPose) { const w = smooth(clamp((lt - .6) / .4)); a.j = mix(a.j, J(mv.endPose), w); if (w > .5) a.pose = mv.endPose; a.bob *= 1 - w; }
           }
-          if (a.isK && !plans.some(p => p.to === a) && lt > .6) {   // a goalkeeper finishes a move facing the play
+          if (a.isK && !plans.some(p => p.to === a) && lt > .6 && !MC) {   // a goalkeeper finishes a move facing the play
             const others = L.actors.filter(o => !o.isK); let tg = L.owner && !L.owner.isK ? L.owner : null, db = 1e9;
             if (!tg) for (const o of others) { const d = Math.hypot(o.x - a.x, o.z - a.z); if (d < db) { db = d; tg = o; } }
             if (tg) { a.yaw = turn(a.yaw, Math.atan2(tg.x - a.x, tg.z - a.z), smooth(clamp((lt - .6) / .4))); if (lt >= 1 && mv.run) { a.j = J('set'); a.pose = 'set'; } else if (mv.run) a.j = mix(a.j, J('set'), smooth(clamp((lt - .85) / .15))); }
           }
           apply(a);
-          if (mv.r.k === 'd') putBall(0, feet(a, a.yaw));
+          if (mv.r.k === 'd' && !moves.some(q => q.wonBall)) putBall(0, feet(a, a.yaw));
         }
+        for (const mv of moves) if (mv.wonBall) putBall(0, mv.won.from.clone().lerp(hands(mv.a), t >= 1 ? 1 : smooth(clamp((tau - mv.won.t) / .15))));   // gathered in, not teleported
         for (const p of plans) {
           if (tau < p.start) continue;
-          const lt = loc(tau, p), A = p.ta / p.dur, Wd = p.tw / p.dur;
+          const lt = loc(tau, p), A = p.ta / p.dur, Wd = p.tw / p.dur, rel = p.start + p.ta + p.tw, arrive = p.start + p.dur;
+          const sF = p.mcF && p.mcF.sp;
           if (p.from) {
             const a = p.from;
             if (p.j0 == null) p.j0 = {j: a.j, yaw: a.yaw, x: a.x, z: a.z};
-            if (A && lt < A) {   // run to the ball
-              const k = ease(lt / A); a.x = p.j0.x + (p.spot[0] - p.j0.x) * k; a.z = p.j0.z + (p.spot[1] - p.j0.z) * k;
-              a.yaw = turn(p.j0.yaw, Math.atan2(p.spot[0] - p.j0.x, p.spot[1] - p.j0.z), smooth(clamp(lt / (A * .3))));
-              const phs = Math.hypot(p.spot[0] - p.j0.x, p.spot[1] - p.j0.z) * k / (1.05 * F() / 1.3) * Math.PI;
-              a.j = mix(p.j0.j, mix(J('run'), J('run', true), .5 + .5 * Math.sin(phs)), smooth(clamp(lt / .08))); a.pose = 'run'; apply(a);
-              if (p.carry) putBall(p.chain, feet(a, a.yaw)); else if (p.sv) putBall(p.chain, p.sv);
-              continue;
+            const runYaw = Math.atan2(p.spot[0] - p.j0.x, p.spot[1] - p.j0.z);
+            if (p.path && tau < p.start + p.ta) {   // motion capture: back off and / or jog in, feet locked to the ground
+              let t0 = p.start, sg = p.path[0], k = 0;
+              for (const g of p.path) { sg = g; k = (tau - t0) / g.T; if (k <= 1) break; t0 += g.T; }
+              k = clamp(k);
+              const el = k * sg.T, ta = sg.v ? sg.v / sg.acc : 0;
+              const e = sg.k === 'back' || sg.k === 'walk' ? smooth(k) : sg.v ? Math.min(1, (el < ta ? sg.acc * el * el / 2 : sg.v * ta / 2 + sg.v * (el - ta)) / (sg.len || 1)) : k * k, d = sg.len * e;
+              a.x = sg.a[0] + (sg.b[0] - sg.a[0]) * e; a.z = sg.a[1] + (sg.b[1] - sg.a[1]) * e;
+              const dir = Math.atan2(sg.b[0] - sg.a[0], sg.b[1] - sg.a[1]);
+              let pose;
+              if (sg.k === 'back') { pose = JC('jog_backward', distT('jog_backward', d / (MSF())), 'run'); a.yaw = turn(p.j0.yaw, Math.atan2(sg.a[0] - sg.b[0], sg.a[1] - sg.b[1]), smooth(clamp((tau - p.start) / .3))); }
+              else if (sg.k === 'walk') { pose = jog(d); a.yaw = turn(p.j0.yaw, dir, smooth(clamp((tau - t0) / .3))); }
+              else { pose = jog(d, sg.off || 0); const y0 = sg === p.path[0] ? p.j0.yaw : (sg.y0 != null ? sg.y0 : (sg.y0 = a.yaw)); a.yaw = turn(y0, sg.len > .3 ? dir : p.fromYaw, smooth(clamp((tau - t0) / .25))); }
+              const w = smooth(clamp((tau - t0) / .22)), from0 = sg === p.path[0] ? p.j0.j : (sg.j0 || (sg.j0 = a.j));
+              a.j = mix(from0, pose, w); a.pose = 'run'; apply(a);
+            } else if (!p.path && A && lt < A) {   // run to the ball (jointed figures)
+              const k = ease(lt / A), dist = Math.hypot(p.spot[0] - p.j0.x, p.spot[1] - p.j0.z) * k; a.x = p.j0.x + (p.spot[0] - p.j0.x) * k; a.z = p.j0.z + (p.spot[1] - p.j0.z) * k;
+              a.yaw = turn(p.j0.yaw, runYaw, smooth(clamp(lt / (A * .3))));
+              const phs = dist / (1.05 * F() / 1.3) * Math.PI;
+              a.j = mix(p.j0.j, MC ? jog(dist) : mix(J('run'), J('run', true), .5 + .5 * Math.sin(phs)), smooth(clamp(lt / .08))); a.pose = 'run'; apply(a);
+            } else if (sF) {   // motion capture: the clip's own wind-up, strike or throw and follow-through
+              const ts = p.mcF.ts, tt = Math.min(sF.th, sF.tc + (tau - rel)), P = mcAt(p.mcF, tt);
+              if (p.path) {   // arrived at speed on the clip's own stride: carry straight on into it
+                // the jog keeps striding (locked to the ground it covers) while the strike blends in
+                const run = p.path[p.path.length - 1], P0 = mcAt(p.mcF, ts), jr = jog(run.len + Math.hypot(P[0] - P0[0], P[1] - P0[1]), run.off || 0);
+                a.x = P[0]; a.z = P[1]; a.j = mix(jr, JC(sF.c, tt), smooth(clamp((tt - ts) / .18))); a.yaw = turn(a.yaw, p.fromYaw, smooth(clamp((tt - ts) / .2)));
+              } else {
+                const w = smooth(clamp((tt - ts) / .2)), k = smooth(clamp((tt - ts) / .3));
+                a.x = p.j0.x + (P[0] - p.j0.x) * k; a.z = p.j0.z + (P[1] - p.j0.z) * k;
+                a.j = mix(p.j0.j, JC(sF.c, tt), w); a.yaw = turn(p.j0.yaw, p.fromYaw, w);
+              }
+              a.pose = p.fromPose; apply(a);
+            } else {
+              if (A) { a.x = p.spot[0]; a.z = p.spot[1]; }
+              const w = smooth(clamp((lt - A) / Math.max(.01, Wd))), j1 = A ? J('run') : p.j0.j;
+              a.j = mix(j1, p.fromJ, w); a.yaw = turn(A ? runYaw : p.j0.yaw, p.fromYaw, w); a.pose = p.fromPose; apply(a);
             }
-            if (A) { a.x = p.spot[0]; a.z = p.spot[1]; }
-            const w = smooth(clamp((lt - A) / Math.max(.01, Wd))), j1 = A ? J('run') : p.j0.j;
-            a.j = mix(j1, p.fromJ, w); a.yaw = turn(A ? Math.atan2(p.spot[0] - p.j0.x, p.spot[1] - p.j0.z) : p.j0.yaw, p.fromYaw, w); a.pose = p.fromPose; apply(a);
           }
-          const u = clamp((lt - A - Wd) / Math.max(.01, 1 - A - Wd)), ue = p.r.k === 's' ? u : ease(u);
-          if (lt < A + Wd) { if (p.sv) putBall(p.chain, p.sv); continue; }
-          let [x, z] = p.Q(ue), y = .15 + 4 * p.hmax * ue * (1 - ue);
-          if (p.sv && p.sv.y > .15) y += (p.sv.y - .15) * (1 - ue);
-          if (p.catchAt) { y += (p.catchAt.y - .15) * ue * ue; x += (p.catchAt.x - p.r.x2) * ue * ue; z += (p.catchAt.z - p.r.y2) * ue * ue; }
-          putBall(p.chain, new THREE.Vector3(x, Math.max(.15, y), z));
+          // the player the ball goes to gets ready from the start of the step, and plays it when it arrives
           if (p.to) {
-            const a = p.to, mv = moves.find(m => m.a === a), arrive = p.start + p.dur, lead = /^(div|low)/.test(p.toPose) ? .45 : .35;
-            const w = smooth(clamp((tau - (arrive - lead)) / (lead - .05)));
+            const a = p.to, mv = moves.find(m => m.a === a), lead = /^(div|low)/.test(p.toPose) ? .45 : .35;
             if (p.b0 == null) p.b0 = {x: a.x, z: a.z, yaw: a.yaw, j: a.j};
             if (!mv) { a.x = p.b0.x; a.z = p.b0.z; }
-            a.x += p.off[0] * w; a.z += p.off[1] * w;
-            a.yaw = turn(mv ? a.yaw : p.b0.yaw, p.toYaw, smooth(clamp((tau - p.start) / .5)));
-            a.j = mix(mv ? a.j : p.b0.j, p.toJ, w); if (w > .5) a.pose = p.toPose; apply(a);
-            if (u >= 1) putBall(p.chain, p.catchAt ? hands(a) : feet(a, a.yaw));
+            // a runner keeps facing where they run (their feet are planted along it); anyone else turns to the ball's source
+            if (!mv) a.yaw = turn(p.b0.yaw, p.toYaw, smooth(clamp((tau - p.start) / .5)));
+            else if (!mv.run && tau >= mv.start + mv.dur) a.yaw = p.toYaw;
+            const base = mv ? a.j : p.b0.j;
+            if (p.mc) {
+              const m = p.mc, sp = m.sp, tt = sp.tc + (tau - arrive) * m.spd;
+              a.j = base;
+              if (tt > sp.ts) {
+                const t2 = Math.min(tt, sp.th), w = smooth(clamp((t2 - sp.ts) / .15)), o = mcOff(m, t2);
+                a.x += o[0]; a.z += o[1]; if (!(mv && mv.run)) a.yaw = turn(a.yaw, m.yaw, w);
+                a.j = mix(base, JC(sp.c, t2), w); if (w > .5) a.pose = p.toPose;
+                if (sp.gu && tt >= sp.th - 1e-3) a.gu = {c: sp.c, t0: sp.th, end: sp.end, kx: 1, kz: 1, yaw: m.yaw, x: a.x, z: a.z};
+              }
+              apply(a);
+            } else if (tau >= rel) {
+              const w = smooth(clamp((tau - (arrive - lead)) / (lead - .05)));
+              a.x += p.off[0] * w; a.z += p.off[1] * w;
+              if (p.diveAx) { const side = p.toPose.slice(-1), pj = J('push' + side); a.j = w < .4 ? mix(base, pj, smooth(w / .4)) : mix(pj, p.toJ, smooth((w - .4) / .6)); }
+              else a.j = mix(base, p.toJ, w);
+              if (w > .5) a.pose = p.toPose; apply(a);
+            } else { a.j = base; apply(a); }
           }
+          // the ball: held or waiting, then in flight, then with whoever has it
+          const u = clamp((lt - A - Wd) / Math.max(.01, 1 - A - Wd)), ue = p.r.k === 's' ? u : ease(u);
+          if (tau < rel) {
+            if (sF && sF.hand) { const hp = bonePos(p.from, sF.hand + 'HandMiddle1'); if (sF.foot) hp.lerp(p.sv, smooth(clamp((tau - (rel - .3)) / .3))); putBall(p.chain, hp); }
+            else if (p.carry && A && lt < A) putBall(p.chain, feet(p.from, p.from.yaw));
+            else if (p.svFrom && p.sv) { const k = smooth(clamp((tau - p.start) / Math.max(.05, rel - p.start))); putBall(p.chain, new THREE.Vector3(p.svFrom[0] + (p.sv.x - p.svFrom[0]) * k, .15, p.svFrom[1] + (p.sv.z - p.svFrom[1]) * k)); }
+            else if (p.sv) putBall(p.chain, p.sv);
+            continue;
+          }
+          if (u >= 1 && p.to && p.toPose === 'punch' && p.catchAt) {   // punched clear: away from goal, high, then down and rolling
+            const dt = tau - arrive, ax = p.catchAt.x - p.r.x1, az = p.catchAt.z - p.r.y1, al = Math.hypot(ax, az) || 1, ang = Math.atan2(-ax, -az) + (p.r.x1 > p.catchAt.x ? -.6 : .6);
+            const dir = [Math.sin(ang), Math.cos(ang)], fl = Math.min(dt, 1.1), d = 11 * fl - 2.5 * fl * fl + (dt > 1.1 ? 5.5 * (1 - Math.exp(-(dt - 1.1) * 1.5)) / 1.5 : 0);
+            const y = Math.max(.15, p.catchAt.y + 6 * fl - 6 * fl * fl);
+            putBall(p.chain, new THREE.Vector3(p.catchAt.x + dir[0] * d, y, p.catchAt.z + dir[1] * d)); continue;
+          }
+          if (u >= 1 && p.to) { putBall(p.chain, p.mc ? (p.mc.sp.foot ? p.catchAt : hands(p.to)) : p.catchAt ? hands(p.to) : feet(p.to, p.to.yaw)); continue; }
+          let [x, z] = p.Q(ue), y = .15 + 4 * p.hmax * ue * (1 - ue);
+          if (p.sv) { y += (p.sv.y - .15) * (1 - ue); x += (p.sv.x - p.r.x1) * (1 - ue); z += (p.sv.z - p.r.y1) * (1 - ue); }
+          if (p.catchAt) { y += (p.catchAt.y - .15) * ue * ue; x += (p.catchAt.x - p.r.x2) * ue * ue; z += (p.catchAt.z - p.r.y2) * ue * ue; }
+          putBall(p.chain, new THREE.Vector3(x, Math.max(.15, y), z));
         }
-        if (t >= 1) L.owner = last ? last.to || null : L.owner;
+        if (t >= 1) L.owner = last ? (last.toPose === 'punch' ? null : last.to || null) : L.owner;
       };
       f.total = total;
       return f;
@@ -958,7 +1397,7 @@
         const my = ++token;
         await build(); if (my !== token) return;
         mount(); home();
-        for (let j = 0; j < i; j++) plan(L.seq[j])(1);
+        for (let j = 0; j < i; j++) { const g = plan(L.seq[j]); g(1); L.T0 += g.total; }
         fade(i);
         const f = L.seq[i] ? plan(L.seq[i]) : null;
         if (!f) { draw(); return; }
@@ -975,8 +1414,9 @@
           requestAnimationFrame(tick);
         });
       },
+      _scene: () => L,
       // For checking: what each step does, as the animation understands it.
-      async explain() { await build(); const out = []; home(); for (const st of L.seq) { plan(st)(1); out.push(L.lastLog); } home(); return out; },
+      async explain() { await build(); const out = []; home(); for (const st of L.seq) { const g = plan(st); g(1); L.T0 += g.total; out.push(L.lastLog); } home(); return out; },
       // Back to the still picture (full) or to the start of the animation, lines faded, ready to play.
       clear(full) {
         token++;
