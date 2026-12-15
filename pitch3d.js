@@ -1392,6 +1392,8 @@
     }
     const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const api = {
+      // The live view is being shown bigger or smaller (full screen): redraw it at the new size.
+      refit() { if (L && liveOwner === api) { mount(); draw(); } },
       // Show the state after step i-1, then play step i (or jump straight to its end).
       async go(i, animate, dur) {
         const my = ++token;
@@ -1442,7 +1444,7 @@
     box.innerHTML = '<span class="pvload">Building the pitch view…</span>';
     picture(box.dataset.src).then(url => {
       box.innerHTML = `<img src="${url}" alt="Pitch view of the drill with player models">`;
-      box.dataset.st = 'done'; const f = box.closest('.dwrap, .dzdg'); if (f) f.classList.add('pvready');
+      box.dataset.st = 'done'; const f = box.closest('.dwrap, .dzdg'); if (f) { f.classList.add('pvready'); if (fsOn === f) fsRefit(f); }
     }, e => { box.dataset.st = 'err'; box.innerHTML = `<span class="pvload">${(e && e.message) || 'The pitch view could not be drawn.'} <button type="button" class="btn ghost sm pvretry">Try again</button></span>`; const b = box.querySelector('.pvretry'); if (b) b.onclick = () => { delete box.dataset.st; fill(box); }; });
   }
   const has = src => /(^|[;\n])\s*PV(\s|;|$)/.test(String(src || ''));
@@ -1465,10 +1467,53 @@
         if (on && box && !box.dataset.st) fill(box);
         const rst = host.querySelector('.animbar .rst'); if (rst) rst.onclick && rst.onclick();
         if (host._pv3) host._pv3.clear(true);
+        if (fsOn === host) fsRefit(host);
       });
     });
     document.querySelectorAll('.pvon > .pvimg:not([data-st])').forEach(fill);
+    document.querySelectorAll('figure.dwrap:not([data-fs]), .dzdg:not([data-fs])').forEach(addFull);
   }
+  /* Full screen: any diagram (top-down or 3D, still or playing) can fill the screen. It uses the browser's own full screen
+     where there is one, and on phones without it (iPhone) the diagram fills the window instead. Esc or the button closes it. */
+  let fsOn = null;
+  function addFull(fig) {
+    const dg = fig.querySelector(':scope > .dg'); if (!dg) return;
+    fig.dataset.fs = '1';
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'fsb'; b.setAttribute('aria-pressed', 'false');
+    b.innerHTML = '<span aria-hidden="true">⛶</span> Full screen'; b.title = 'Show the diagram full screen';
+    const after = fig.querySelector(':scope > .pvbar') || dg; after.after(b);
+    b.onclick = () => fsOn === fig ? fsExit() : fsEnter(fig);
+  }
+  const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement;
+  function fsRefit(fig) {
+    // the shapes of the 3D picture and of the drawing, so each fills as much of the screen as it can without cropping
+    const im = fig.querySelector(':scope > .pvimg img'), cv = fig.querySelector(':scope > .pvimg canvas.pvlive');
+    const ar = cv && cv.width ? cv.width / cv.height : im && im.naturalWidth ? im.naturalWidth / im.naturalHeight : 0; if (ar) fig.style.setProperty('--ar', ar.toFixed(4));
+    const sv = fig.querySelector(':scope > .dg svg'), vb = sv && sv.viewBox && sv.viewBox.baseVal;
+    if (vb && vb.width) fig.style.setProperty('--sar', (vb.width / vb.height).toFixed(4));
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (fig._pv3 && fig._pv3.refit) fig._pv3.refit(); if (fsOn === fig) { const c = fig.querySelector(':scope > .pvimg canvas.pvlive'); if (c && c.width) fig.style.setProperty('--ar', (c.width / c.height).toFixed(4)); } }));
+  }
+  function fsEnter(fig) {
+    if (fsOn) fsExit();
+    fsOn = fig; fig.classList.add('dgfs'); document.body.classList.add('fsopen');
+    const b = fig.querySelector(':scope > .fsb'); if (b) { b.innerHTML = '<span aria-hidden="true">✕</span> Exit full screen'; b.setAttribute('aria-pressed', 'true'); b.title = 'Leave full screen (Esc)'; }
+    const rq = fig.requestFullscreen || fig.webkitRequestFullscreen;
+    if (rq) try { const r = rq.call(fig); if (r && r.then) r.then(() => { try { screen.orientation && screen.orientation.lock && matchMedia('(pointer:coarse)').matches && screen.orientation.lock('landscape').catch(() => {}); } catch (e) {} }, () => {}); } catch (e) {}
+    fsRefit(fig);
+  }
+  function fsExit() {
+    const fig = fsOn; if (!fig) return; fsOn = null;
+    fig.classList.remove('dgfs'); document.body.classList.remove('fsopen');
+    const b = fig.querySelector(':scope > .fsb'); if (b) { b.innerHTML = '<span aria-hidden="true">⛶</span> Full screen'; b.setAttribute('aria-pressed', 'false'); b.title = 'Show the diagram full screen'; }
+    if (fsEl()) { const ex = document.exitFullscreen || document.webkitExitFullscreen; try { const r = ex && ex.call(document); if (r && r.catch) r.catch(() => {}); } catch (e) {} }
+    try { screen.orientation && screen.orientation.unlock && screen.orientation.unlock(); } catch (e) {}
+    fsRefit(fig);
+  }
+  const fsChange = () => { if (fsOn && !fsEl()) fsExit(); };
+  document.addEventListener('fullscreenchange', fsChange); document.addEventListener('webkitfullscreenchange', fsChange);
+  addEventListener('keydown', e => { if (e.key === 'Escape' && fsOn) fsExit(); });
+  addEventListener('resize', () => { if (fsOn) fsRefit(fsOn); });
+  addEventListener('hashchange', () => { if (fsOn) fsExit(); });
   const start = () => { new MutationObserver(() => requestAnimationFrame(scan)).observe(document.body, {childList: true, subtree: true}); scan(); };
   if (document.body) start(); else addEventListener('DOMContentLoaded', start);
 
