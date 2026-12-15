@@ -87,6 +87,7 @@
   function close() { const b = document.querySelector('.authm'); if (b) b.remove(); document.removeEventListener('keydown', esc1); }
 
   window.GKSignIn = () => open('in');
+  window.GKSignUp = () => open('up');
   document.addEventListener('gk-auth-error', e => { const m = msgOf(e.detail); if (!m) return; open('in'); const s = document.querySelector('#ast'); if (s) { s.textContent = 'Google sign-in didn\u2019t finish: ' + m; s.classList.add('bad'); } });
   document.addEventListener('gk-auth', paint);
   document.addEventListener('gk-role', () => { if (!document.querySelector('.acctmenu[open]')) paint(); });

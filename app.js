@@ -300,7 +300,43 @@ function key() {
   $('#view').innerHTML = `<div class="wrap page"><h1>Diagram key</h1><p>Every diagram is top-down with the goal at the top, drawn to scale in yards. Letters on the arrows (A, B, C…) match the numbered steps beside each diagram, and a small key under every diagram lists the arrow types it uses.</p><div class="gl"><div class="twocol"><div><h2>People and equipment</h2>${K.map(([s, l]) => cell(s, l)).join('')}</div><div><h2>Arrows</h2>${A.map(([s, l]) => cell(s, l)).join('')}</div></div></div></div>`;
 }
 const findS = h => ALL().find(x => x.id === h) || (h.startsWith('up-') && (G.mine || []).find(x => x.id === h));
+/* ---------- Accounts only ----------
+   Every part of the site is for signed-in members. Signed out, the welcome screen is all there is; a shared link
+   (say to a session) opens once the person signs in or creates an account, because the address is kept. */
+const gated = !!document.querySelector('script[src="platform.js"]');
+let authKnown = false, gateWait = null;
+const signedIn = () => !gated || !!(window.GKAuth && window.GKAuth.user);
+function showGate() {
+  document.body.classList.add('locked');
+  let g = $('#gate');
+  if (!g) { g = document.createElement('section'); g.id = 'gate'; $('#view').before(g); }
+  if (!authKnown) {
+    g.innerHTML = '<div class="wrap gatein"><p class="gatewait">Checking your sign-in…</p></div>';
+    if (!gateWait) gateWait = setTimeout(() => { if (!authKnown && !window.GKAuth) { const w = g.querySelector('.gatewait'); if (w) w.innerHTML = 'Sign-in couldn\'t load. Check your internet connection (or turn off an ad or tracker blocker for this site), then <a href="" onclick="location.reload();return false">reload the page</a>.'; } }, 9000);
+    return;
+  }
+  const deep = (location.hash.slice(1) || 'home') !== 'home';
+  g.innerHTML = `<div class="wrap gatein">
+    <img src="logo.png" alt="" width="112" height="63" class="gatelogo">
+    <h1>Goalkeeper training, all in one place</h1>
+    <p class="gatelead">${deep ? 'Sign in or create an account to open this page.' : 'Create an account or sign in to use GK Technique.'}</p>
+    <div class="rowf gatebtns"><button class="btn pri" id="gateup">Create an account</button><button class="btn ghost" id="gatein">Sign in</button></div>
+    <ul class="gatef">
+      <li><b>Session plans</b> by topic and level, with step-by-step diagrams you can watch in 3D</li>
+      <li><b>Design a session</b> and publish it for other coaches</li>
+      <li><b>Tactics board</b> for your own set-ups</li>
+      <li><b>Match analysis</b>: upload game or training footage for coaches and players, analyzed by AI</li>
+      <li><b>Player portal</b>: view session plans and take basic quizzes</li>
+    </ul>
+  </div>`;
+  $('#gateup').onclick = () => window.GKSignUp ? GKSignUp() : window.GKSignIn && GKSignIn();
+  $('#gatein').onclick = () => window.GKSignIn && GKSignIn();
+}
+function hideGate() { document.body.classList.remove('locked'); const g = $('#gate'); if (g) g.remove(); }
+document.addEventListener('gk-auth', () => { const was = authKnown && signedIn(); authKnown = true; if (!signedIn()) showGate(); else if (!was) route(); });
 function route(keep) {
+  if (!signedIn()) { showGate(); return; }
+  hideGate();
   const h = location.hash.slice(1) || 'home';
   const keeper = !!(window.GKRole && GKRole.get() === 'keeper');
   if (keeper && h === 'home') { location.replace('#portal'); return; }   // a goalkeeper's home page is their portal
@@ -334,6 +370,6 @@ function route(keep) {
   if (!keep) scrollTo(0, 0);
 }
 addEventListener('hashchange', route);
-window.GKapp = {card, esc, diagram, dgBox, ARN, sheetHTML, bindSheet, route, rerender: () => { const y = scrollY; route(true); scrollTo(0, y); }, topic, ALL, refresh: () => { const h = location.hash.slice(1) || 'home'; if (h === 'home') landing(); else if (h === 'group' || h === 'one' || h.includes('topic-')) matrix(); else if (h.startsWith('up-')) route(); }};
+window.GKapp = {card, esc, diagram, dgBox, ARN, sheetHTML, bindSheet, route, rerender: () => { const y = scrollY; route(true); scrollTo(0, y); }, topic, ALL, refresh: () => { if (!signedIn()) return; const h = location.hash.slice(1) || 'home'; if (h === 'home') landing(); else if (h === 'group' || h === 'one' || h.includes('topic-')) matrix(); else if (h.startsWith('up-')) route(); }};
 route();
 }
