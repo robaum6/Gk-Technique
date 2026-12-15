@@ -173,7 +173,7 @@ function overlay({X, Y, z}) {
   let o = '<g class="edov">';
   m.arrows.forEach((a, i) => {
     const mx = (a.x1 + a.x2) / 2, my = (a.y1 + a.y2) / 2, L = Math.hypot(a.x2 - a.x1, a.y2 - a.y1) || 1, nx = -(a.y2 - a.y1) / L, ny = (a.x2 - a.x1) / L;
-    const b = a.bend != null ? a.bend : a.k === 'h' ? 4 : 0, cx = mx + nx * b, cy = my + ny * b;
+    const b = a.bend != null ? a.bend : 0, cx = mx + nx * b, cy = my + ny * b;
     const on = sel && sel.t === 'a' && sel.i === i;
     o += `<path d="M${X(a.x1)} ${Y(a.y1)} Q${X(cx)} ${Y(cy)} ${X(a.x2)} ${Y(a.y2)}" stroke="${on ? '#ffb703' : 'transparent'}" stroke-width="${on ? 2 * z : 11 * z}" stroke-opacity="${on ? .9 : 0}" fill="none" ${on ? `stroke-dasharray="${4 * z} ${3 * z}"` : ''} data-hit="a${i}" style="pointer-events:stroke"/>`;
     if (!on) o += `<path d="M${X(a.x1)} ${Y(a.y1)} Q${X(cx)} ${Y(cy)} ${X(a.x2)} ${Y(a.y2)}" stroke="transparent" stroke-width="${11 * z}" fill="none" data-hit="a${i}" style="pointer-events:stroke"/>`;
@@ -371,7 +371,7 @@ function props() {
      <label>Line type<select id="pk">${Object.entries(LINES).map(([k, n]) => `<option value="${k}" ${a.k === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
      <label>Step label<select id="pl">${LABELS.map(l => `<option value="${l}" ${a.lab === l ? 'selected' : ''}>${l || 'None'}</option>`).join('')}</select></label>
      <label>Linked player <span class="small">Who plays or runs this line in the animation</span><select id="pw"><option value="">Automatic (nearest player)</option>${linkable().map(l => `<option value="${esc(l)}" ${a.who === l ? 'selected' : ''}>${esc(l)}</option>`).join('')}${a.who && !linkable().includes(a.who) ? `<option value="${esc(a.who)}" selected>${esc(a.who)} (not on the pitch)</option>` : ''}</select></label>
-     <label>Curve <output id="pbv">${a.bend == null ? (a.k === 'h' ? 4 : 0) : a.bend}</output><input type="range" id="pb" min="-8" max="8" step="0.5" value="${a.bend == null ? (a.k === 'h' ? 4 : 0) : a.bend}"></label>
+     <label>Curve <output id="pbv">${a.bend == null ? (0) : a.bend}</output><input type="range" id="pb" min="-8" max="8" step="0.5" value="${a.bend == null ? (0) : a.bend}"></label>
      <div class="prow"><button class="btn ghost" id="pstraight">Straight</button><button class="btn ghost" id="pflip">Reverse direction</button></div>
      <div class="prow"><button class="btn ghost danger" id="pdel">Delete line</button></div>`;
     P.querySelector('#pk').onchange = e => { push(); a.k = e.target.value; draw(); };

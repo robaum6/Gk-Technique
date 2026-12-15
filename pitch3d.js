@@ -241,8 +241,8 @@
       const L0 = Math.hypot(x2 - x1, y2 - y1) || 1, ux = (x2 - x1) / L0, uy = (y2 - y1) / L0;
       if (near(x1, y1)) { x1 += ux * .55; y1 += uy * .55; }
       if (near(x2, y2)) { x2 -= ux * .7; y2 -= uy * .7; }
-      let bend = r.bend != null ? r.bend : r.k === 'h' ? 4 : 0;
-      if (r.bend == null && r.k !== 'h') { const tw = drawn.filter(o => Math.hypot(o[0] - r.x1, o[1] - r.y1) < 1.6 && Math.hypot(o[2] - r.x2, o[3] - r.y2) < 1.6).length; if (tw) bend = .9 * tw; }
+      let bend = r.bend != null ? r.bend : 0;
+      if (r.bend == null) { const tw = drawn.filter(o => Math.hypot(o[0] - r.x1, o[1] - r.y1) < 1.6 && Math.hypot(o[2] - r.x2, o[3] - r.y2) < 1.6).length; if (tw) bend = .9 * tw; }
       drawn.push([r.x1, r.y1, r.x2, r.y2]);
       const nx = -uy, ny = ux, cx = (x1 + x2) / 2 + nx * bend, cy = (y1 + y2) / 2 + ny * bend;
       const Q = t => [(1 - t) ** 2 * x1 + 2 * (1 - t) * t * cx + t * t * x2, (1 - t) ** 2 * y1 + 2 * (1 - t) * t * cy + t * t * y2];
@@ -250,15 +250,6 @@
       const pts = []; for (let i = 0; i <= N; i++) { const t = i / N; let [px, py] = Q(t); if (r.k === 'd' && t < .9) { const off = Math.sin(t * L * 2.4) * .3; px += nx * off; py += ny * off; } pts.push([px, py]); }
       const head = .62, w = {p: .2, s: .26, h: .24, r: .17, g: .22, d: .15}[r.k], col = ARW[r.k];
       const [ex, ey] = pts[pts.length - 1], [bx, by] = Q(1 - Math.min(.3, head / Math.max(L, .1))), dl = Math.hypot(ex - bx, ey - by) || 1, dir = [(ex - bx) / dl, (ey - by) / dl];
-      if (r.k === 'h') {   // crosses, bubble balls and throws travel through the air: an arc, with its shadow on the grass
-        const hmax = Math.min(4, Math.max(1.2, L * .16)), air = pts.map(([px, py], i) => { const t = i / N; return [px, py, .05 + 4 * hmax * t * (1 - t)]; });
-        const cutN = Math.max(2, air.length - Math.ceil(N * Math.min(.25, head / Math.max(L, .1)))), body = air.slice(0, cutN);
-        flat(S, pts.slice(0, cutN), w * .9, '#0b1320', .006, .22);
-        flat(S, body, w, '#5cc8f5', 0, 1);
-        tri(S, [ex + dir[0] * .06, ey + dir[1] * .06], dir, head + .1, head * .95 + .1, HALO.h, .009); tri(S, [ex, ey], dir, head, head * .82, col, .013);
-        if (r.lab) { const [qx, qy] = Q(.5); tags.push([qx, qy]); label(S, r.lab, qx, hmax + .5, qy, {ring: col, size: .62}); }
-        continue;
-      }
       // shorten the line under the arrow head
       let acc = 0; const body = [pts[pts.length - 1]]; for (let i = pts.length - 2; i >= 0; i--) { acc += Math.hypot(pts[i][0] - pts[i + 1][0], pts[i][1] - pts[i + 1][1]); body.unshift(pts[i]); }
       const cut = []; acc = 0; for (let i = pts.length - 1; i > 0; i--) { acc += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); if (acc >= head * .8) { cut.push(...pts.slice(0, i)); break; } }
@@ -364,6 +355,16 @@
         if (!name) name = inc.some(a => a.k === 'h') ? 'w' : inc.length ? 'set' : ballOut[0] ? ({p: 'roll', s: 'kick', h: 'throw', d: 'run'}[ballOut[0].k]) : 'set';
         const pool = inc.length ? inc.map(a => [a.x1, a.y1]) : people.filter(p => p !== it && p.k !== 'K').map(p => [p.x, p.y]);
         if (pool.length) { const c = pool.reduce((t, p) => [t[0] + p[0], t[1] + p[1]], [0, 0]); yaw = Math.atan2(c[0] / pool.length - it.x, c[1] / pool.length - it.y); } else yaw = 0;
+        // a diving keeper in the still picture dives towards where the nearest shot is going
+        const dv = /^(div|low)([lr])?$/.exec(name);
+        if (dv) {
+          let shot = null, db = 8; for (const a of ordered) { if (from(a) || !'psh'.includes(a.k)) continue; const d = Math.hypot(a.x2 - it.x, a.y2 - it.y); if (d < db && d > .5) { db = d; shot = a; } }
+          if (shot) {
+            const rx = shot.x2 - it.x, rz = shot.y2 - it.y, f0 = Math.atan2(shot.x1 - it.x, shot.y1 - it.y);
+            const yl = Math.atan2(-rz, rx), yr = Math.atan2(rz, -rx), dl = Math.abs(turn(f0, yl, 1) - f0), dr = Math.abs(turn(f0, yr, 1) - f0);
+            name = dv[1] + (dl <= dr ? 'l' : 'r'); yaw = dl <= dr ? yl : yr;
+          }
+        }
       } else {
         out = ballOut[0] || outs[0] || null;
         if (!name) name = out ? ({p: 'pass', s: 'kick', h: 'kick', r: 'run', d: 'run'}[out.k] || 'stand') : 'stand';
@@ -656,7 +657,7 @@
     const nearest = (x, z, r, pred) => { let best = null, d = r; for (const a of L.actors) { if (pred && !pred(a)) continue; const e = Math.hypot(a.x - x, a.z - z); if (e < d) { d = e; best = a; } } return best; };
     const curve = (x1, z1, cx, cz, x2, z2) => t => [(1 - t) ** 2 * x1 + 2 * (1 - t) * t * cx + t * t * x2, (1 - t) ** 2 * z1 + 2 * (1 - t) * t * cz + t * t * z2];
     function ctrl(r) {
-      const L0 = Math.hypot(r.x2 - r.x1, r.y2 - r.y1) || 1, nx = -(r.y2 - r.y1) / L0, nz = (r.x2 - r.x1) / L0, b = r.bend != null ? r.bend : r.k === 'h' ? 4 : 0;
+      const L0 = Math.hypot(r.x2 - r.x1, r.y2 - r.y1) || 1, nx = -(r.y2 - r.y1) / L0, nz = (r.x2 - r.x1) / L0, b = r.bend != null ? r.bend : 0;
       return [(r.x1 + r.x2) / 2 + nx * b, (r.y1 + r.y2) / 2 + nz * b];
     }
     const neutral = a => a.isK ? 'set' : 'stand';
@@ -811,6 +812,12 @@
               : r.k === 'h' ? (wide ? 'div' + side : 'w') : r.k === 's' ? (wide ? 'low' + side : 'bask')
               : cue === 'auto' || byHand ? (wide ? 'low' + side : 'bask') : 'stand';   // a pass to feet is taken on the feet
             pl.cue = cue || '';
+            if (/^(div|low)[lr]$/.test(pl.toPose)) {
+              // a dive goes towards where the ball is heading: turn the body so that the diving side points at it,
+              // keeping the chest as square to the shooter as possible (the side that needs the smaller turn)
+              const yl = Math.atan2(-rz, rx), yr = Math.atan2(rz, -rx), dl = Math.abs(turn(pl.toYaw, yl, 1) - pl.toYaw), dr = Math.abs(turn(pl.toYaw, yr, 1) - pl.toYaw);
+              const useL = dl <= dr; pl.toPose = pl.toPose.slice(0, -1) + (useL ? 'l' : 'r'); pl.toYaw = useL ? yl : yr;
+            }
             const reach = /^(div|low)/.test(pl.toPose) ? Math.max(0, d - .9 * F()) : pl.toPose === 'spread' || pl.toPose === 'kneel' ? Math.min(2.5, d * .7) : pl.toPose === 'stand' ? Math.max(0, d - .5) : Math.min(1.2, d * .6);
             pl.off = [rx / d * reach, rz / d * reach];
             if (pl.toPose !== 'stand') {
@@ -855,6 +862,11 @@
       for (const mv of moves) {   // "GK rolls the ball to S1, then accelerates around the mannequin"
         const p = plans.find(q => q.from === mv.a && !mv.synthetic);
         if (p && Math.hypot(mv.r.x1 - p.r.x1, mv.r.y1 - p.r.y1) < 3 && Math.hypot(mv.r.x2 - p.r.x1, mv.r.y2 - p.r.y1) > 1) mv.start = Math.max(mv.start, p.start + p.ta + p.tw + .15);
+      }
+      for (const mv of moves) {   // a goalkeeper closing down to smother or block arrives with the attacker's dribble or run
+        if (!mv.endPose) continue;
+        const att = moves.filter(m => m !== mv && !m.a.isK && (m.r.k === 'd' || m.r.k === 'r'));
+        if (att.length) { const e = Math.max(...att.map(m => m.start + m.dur)); mv.start = Math.max(mv.start, e - mv.dur); }
       }
       for (const p of plans) {
         const mv = p.to && moves.find(m => m.a === p.to);

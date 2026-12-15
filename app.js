@@ -101,8 +101,8 @@ function diagram(src, uid, opts) {
     const L0 = Math.hypot(x2 - x1, y2 - y1) || 1, ux = (x2 - x1) / L0, uy = (y2 - y1) / L0;
     if (near(x1, y1)) { x1 += ux * 0.95 * z; y1 += uy * 0.95 * z; }
     if (near(x2, y2)) { x2 -= ux * 1.1 * z; y2 -= uy * 1.1 * z; }
-    let bend = r.bend ?? (r.k === 'h' ? 4 : 0);
-    if (r.bend == null && r.k !== 'h') { const tw = drawn.filter(o => (Math.hypot(o[0] - r.x1, o[1] - r.y1) < 1.6 && Math.hypot(o[2] - r.x2, o[3] - r.y2) < 1.6) || (Math.hypot(o[0] - r.x2, o[1] - r.y2) < 1.6 && Math.hypot(o[2] - r.x1, o[3] - r.y1) < 1.6) || (Math.hypot(o[2] - r.x2, o[3] - r.y2) < 1.6 && Math.abs(Math.atan2(o[3] - o[1], o[2] - o[0]) - Math.atan2(r.y2 - r.y1, r.x2 - r.x1)) < 0.25)).length; if (tw) bend = 0.9 * z * tw; }
+    let bend = r.bend ?? 0;
+    if (r.bend == null) { const tw = drawn.filter(o => (Math.hypot(o[0] - r.x1, o[1] - r.y1) < 1.6 && Math.hypot(o[2] - r.x2, o[3] - r.y2) < 1.6) || (Math.hypot(o[0] - r.x2, o[1] - r.y2) < 1.6 && Math.hypot(o[2] - r.x1, o[3] - r.y1) < 1.6) || (Math.hypot(o[2] - r.x2, o[3] - r.y2) < 1.6 && Math.abs(Math.atan2(o[3] - o[1], o[2] - o[0]) - Math.atan2(r.y2 - r.y1, r.x2 - r.x1)) < 0.25)).length; if (tw) bend = 0.9 * z * tw; }
     drawn.push([r.x1, r.y1, r.x2, r.y2]);
     const mx = (x1 + x2) / 2, my = (y1 + y2) / 2, nx = -uy, ny = ux;
     const cx = mx + nx * bend, cy = my + ny * bend;
